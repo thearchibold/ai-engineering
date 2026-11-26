@@ -32,6 +32,12 @@ def cmd_eval(args) -> None:
     print("\n" + report + f"\nwritten to {out}")
 
 
+def cmd_serve(args) -> None:
+    import uvicorn
+    from harness.server import create_app
+    uvicorn.run(create_app(), host=args.host, port=args.port)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="harness")
     sub = ap.add_subparsers(required=True)
@@ -48,6 +54,11 @@ def main() -> None:
     ev.add_argument("--baseline", action="store_true", help="also run the one-step baseline")
     ev.add_argument("--limit", type=int)
     ev.set_defaults(func=cmd_eval)
+
+    srv = sub.add_parser("serve", help="start the HTTP API")
+    srv.add_argument("--host", default="127.0.0.1")
+    srv.add_argument("--port", type=int, default=8000)
+    srv.set_defaults(func=cmd_serve)
 
     args = ap.parse_args()
     try:

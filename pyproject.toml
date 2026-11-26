@@ -14,8 +14,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Starlette prefers the newer httpx2 package; plain httpx works (see ledger ruling, Task 6).
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
