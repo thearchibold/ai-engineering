@@ -225,3 +225,31 @@ def test_two_failures_need_review(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = pipeline.run_pipeline(tmp_path / "a.png", use_cache=False)
     assert r.status == "needs_review" and r.failed_checks[0].startswith("schema:")
+
+
+# --- Task 5: evaluation -----------------------------------------------------------
+
+def test_score_rules():
+    from harness.evaluate import score
+    P = load_profile("supplier_invoice")
+    truth = valid_invoice().model_dump(mode="json")
+    pred = json.loads(json.dumps(truth))
+    pred["supplier_address"] = "Hauptstr. 1\n10115 Berlin"     # fuzzy ok
+    pred["vat"].reverse()                                       # matched by rate
+    pred["total"] = "39.26"
+    s = score(pred, truth, P)
+    assert s["supplier_address"] and s["vat[0].amount"] and not s["total"]
+    pred["line_items"].pop()
+    s = score(pred, truth, P)
+    assert not any(v for k, v in s.items() if k.startswith("line_items"))
+    assert not any(score(None, truth, P).values())
+
+
+def test_summarize_rates():
+    from harness.evaluate import DocResult, summarize
+    t = {"pages": 1, "ocr_cache_hits": 0, "timings": {"load": 0, "ocr": 2, "extract": 1, "validate": 0, "model_load": 0}}
+    docs = [DocResult("a", "ok", {"x": True}, t), DocResult("b", "ok", {"x": False}, t),
+            DocResult("c", "needs_review", {"x": False}, t), DocResult("d", "needs_review", {"x": True}, t)]
+    s = summarize(docs)
+    assert (s["doc_accuracy"], s["flag_rate"], s["silent_error_rate"], s["catch_rate"]) == (0.5, 0.5, 0.25, 0.5)
+    assert s["sec_per_page"]["ocr"] == 2

@@ -14,6 +14,24 @@ def cmd_run(args) -> None:
                       "trace_path": r.trace["trace_path"]}, indent=2, ensure_ascii=False))
 
 
+def cmd_eval(args) -> None:
+    from datetime import datetime
+    from harness.evaluate import evaluate, render_report, summarize
+    from harness.pipeline import run_baseline, run_pipeline
+    runners = {"pipeline": run_pipeline}
+    if args.baseline:
+        runners["baseline"] = run_baseline
+    summaries = {}
+    for mode, runner in runners.items():   # all of one mode, then the next
+        print(f"== {mode}")
+        summaries[mode] = summarize(evaluate(args.dataset, runner, args.profile, args.limit))
+    report = render_report(summaries)
+    out = Path("reports") / f"{datetime.now():%Y%m%d-%H%M%S}.md"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(report)
+    print("\n" + report + f"\nwritten to {out}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="harness")
     sub = ap.add_subparsers(required=True)
@@ -23,6 +41,13 @@ def main() -> None:
     run.add_argument("--profile", default="supplier_invoice")
     run.add_argument("--no-cache", action="store_true", help="re-run OCR even if cached")
     run.set_defaults(func=cmd_run)
+
+    ev = sub.add_parser("eval", help="score against ground truth")
+    ev.add_argument("dataset", type=Path)
+    ev.add_argument("--profile", default="supplier_invoice")
+    ev.add_argument("--baseline", action="store_true", help="also run the one-step baseline")
+    ev.add_argument("--limit", type=int)
+    ev.set_defaults(func=cmd_eval)
 
     args = ap.parse_args()
     try:

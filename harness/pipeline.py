@@ -219,3 +219,26 @@ def run_pipeline(path: Path, profile: str = "supplier_invoice", use_cache: bool 
         if not fails:
             break
     return _finish(trace, data, fails)
+
+
+def run_baseline(path: Path, profile: str = "supplier_invoice") -> Result:
+    """Approach A, kept to measure what the extra stages buy: the OCR model asked for JSON directly.
+
+    Same validation as the pipeline (grounding uses the cached OCR text), but no retry.
+    """
+    P = load_profile(profile)
+    trace = _new_trace(path, profile, "baseline")
+    with _stage(trace, "load"):
+        pages = load_pages(path)
+    trace["pages"] = len(pages)
+    with _stage(trace, "ocr"):
+        ocr_text = ocr_document(pages, trace)
+    trace["ocr_text"] = ocr_text
+    prompt = ("<image>\nExtract this invoice as JSON matching this schema:\n"
+              + json.dumps(P.SCHEMA.model_json_schema()))
+    with _stage(trace, "extract"):
+        raw = _call(trace, "extract", OCR_MODEL, prompt, images=[pages[0]])
+    with _stage(trace, "validate"):
+        data, fails = validate(raw, ocr_text, P)
+    trace["attempts"] = 1
+    return _finish(trace, data, fails)
