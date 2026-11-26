@@ -35,6 +35,7 @@ OCR_PROMPTS = {
     "lines": "<image>\n<|grounding|>OCR this image.",
 }
 MAX_SIDE = 2048      # longest image side sent to OCR
+MAX_PAGES = 20       # invoices are short; anything longer is probably the wrong file
 PDF_DPI = 200
 RUNS_DIR = Path("runs")
 CACHE_DIR = Path("cache/ocr")
@@ -50,23 +51,33 @@ class Result:
 
 # --- Stage 1: load ---------------------------------------------------------
 
+def _to_png(img: Image.Image) -> bytes:
+    img = img.convert("RGB")
+    img.thumbnail((MAX_SIDE, MAX_SIDE))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def load_pages(path: Path) -> list[bytes]:
-    """Input normalization: any PNG/JPG/PDF → upright RGB PNG pages, longest side ≤ MAX_SIDE."""
+    """Input normalization: any PNG/JPG/PDF → upright RGB PNG pages, longest side ≤ MAX_SIDE.
+
+    Bounded at the trust boundary: at most MAX_PAGES pages, each PDF page rendered straight
+    at ≤ MAX_SIDE pixels, and Pillow's decompression-bomb guard turned into a readable error.
+    """
     try:
-        if path.suffix.lower() == ".pdf":
-            images = [page.render(scale=PDF_DPI / 72).to_pil() for page in pdfium.PdfDocument(path)] # type: ignore
-        else:
-            images = [ImageOps.exif_transpose(Image.open(path))]   # phone photos carry rotation in EXIF
-    except (pdfium.PdfiumError, OSError) as e:
+        if path.suffix.lower() != ".pdf":
+            return [_to_png(ImageOps.exif_transpose(Image.open(path)))]   # phone photos carry rotation in EXIF
+        pdf = pdfium.PdfDocument(path)
+        if not 1 <= len(pdf) <= MAX_PAGES:
+            raise ValueError(f"{path.name} has {len(pdf)} pages; expected 1–{MAX_PAGES} pages")
+        pages = []
+        for page in pdf:   # one page at a time, so memory stays bounded
+            scale = min(PDF_DPI / 72, MAX_SIDE / max(page.get_size()))
+            pages.append(_to_png(page.render(scale=scale).to_pil()))  # type: ignore  # float scale is fine
+        return pages
+    except (pdfium.PdfiumError, OSError, Image.DecompressionBombError) as e:
         raise ValueError(f"cannot read file {path.name}: {e}") from e
-    pages = []
-    for img in images:
-        img = img.convert("RGB")
-        img.thumbnail((MAX_SIDE, MAX_SIDE))
-        buf = io.BytesIO()
-        img.save(buf, "PNG")
-        pages.append(buf.getvalue())
-    return pages
 
 
 # --- Tracing helpers -------------------------------------------------------
@@ -153,9 +164,21 @@ def extract(ocr_text: str, profile, trace: dict, previous: tuple[str, list[str]]
 
 # --- Stage 4: validate -----------------------------------------------------
 
+def _contains_token(value: str, text: str) -> bool:
+    """Whole-token match, tolerant of OCR spaces inside the value ('DE 123 456 789').
+
+    A plain substring test would accept a truncated ID: 'RE-2026' inside 'RE-2026-0042'.
+    """
+    chars = squash(value)
+    if not chars:
+        return False
+    pattern = r"\s*".join(re.escape(c) for c in chars)
+    return re.search(rf"(?<![\w-]){pattern}(?![\w-])", text) is not None
+
+
 def grounding(doc, ocr_text: str, fields: list[str]) -> list[str]:
     """Arithmetic can't catch a misread ID. Require key values to literally appear in the OCR text."""
-    numbers, dates, text = find_numbers(ocr_text), find_dates(ocr_text), squash(ocr_text)
+    numbers, dates, text = find_numbers(ocr_text), find_dates(ocr_text), ocr_text.casefold()
     fails = []
     for field in fields:
         value = getattr(doc, field)
@@ -166,7 +189,7 @@ def grounding(doc, ocr_text: str, fields: list[str]) -> list[str]:
         elif isinstance(value, Decimal):
             found = value in numbers
         else:
-            found = bool(squash(value)) and squash(value) in text
+            found = _contains_token(str(value), text)
         if not found:
             fails.append(f"grounding:{field}: '{value}' not found in OCR text")
     return fails
@@ -180,7 +203,10 @@ def validate(raw: str, ocr_text: str, profile) -> tuple[dict | None, list[str]]:
         err = e.errors()[0]
         loc = ".".join(str(x) for x in err["loc"])
         return None, [f"schema: {loc + ': ' if loc else ''}{err['msg']}"]
-    fails = profile.checks(doc) + grounding(doc, ocr_text, profile.GROUNDED_FIELDS)
+    try:
+        fails = profile.checks(doc) + grounding(doc, ocr_text, profile.GROUNDED_FIELDS)
+    except ArithmeticError as e:    # e.g. quantity=1e30 overflows Decimal.quantize
+        return None, [f"schema: number out of range ({type(e).__name__})"]
     return doc.model_dump(mode="json"), fails
 
 

@@ -79,6 +79,10 @@ app.whenReady().then(() => {
       plugins: true, // Chromium's PDF viewer for the preview
     },
   });
+  // Stay on our page: dropping a file on the window would otherwise navigate to it
+  // (and an HTML file would then run with window.api available).
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.loadFile("index.html");
 });
 

@@ -85,6 +85,10 @@ def _close(a: Decimal, b: Decimal) -> bool:
 def checks(inv: Invoice) -> list[str]:
     """Deterministic rules the model's output must satisfy. Each failure starts with its check id."""
     fails = []
+    if not inv.line_items:
+        fails.append("line_total: invoice has no line items")
+    if inv.total <= 0:
+        fails.append(f"total: total {inv.total} must be greater than 0")
 
     for i, li in enumerate(inv.line_items, 1):
         expected = _q(li.quantity * li.unit_price)

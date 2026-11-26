@@ -253,3 +253,51 @@ def test_summarize_rates():
     s = summarize(docs)
     assert (s["doc_accuracy"], s["flag_rate"], s["silent_error_rate"], s["catch_rate"]) == (0.5, 0.5, 0.25, 0.5)
     assert s["sec_per_page"]["ocr"] == 2
+
+
+# --- Final review fixes --------------------------------------------------------------
+
+def test_grounding_rejects_truncated_id():
+    P = load_profile("supplier_invoice")
+    short = valid_invoice().model_copy(update={"invoice_number": "RE-2026"}).model_dump_json()
+    assert any(f.startswith("grounding:invoice_number") for f in pipeline.validate(short, OCR, P)[1])
+
+
+def test_grounding_tolerates_spaces_inside_id():
+    P = load_profile("supplier_invoice")
+    spaced = OCR.replace("DE123456789", "DE 123 456 789")
+    assert pipeline.validate(valid_invoice().model_dump_json(), spaced, P)[1] == []
+
+
+def test_huge_number_is_a_failure_not_a_crash():
+    P = load_profile("supplier_invoice")
+    d = invoice_dict(); d["line_items"][0]["quantity"] = "1e30"
+    data, fails = pipeline.validate(json.dumps(d), OCR, P)
+    assert fails and fails[0].startswith("schema:")
+
+
+def test_empty_invoice_fails_checks():
+    P = load_profile("supplier_invoice")
+    d = invoice_dict(); d.update(line_items=[], vat=[], subtotal="0", total="0")
+    fails = P.checks(P.SCHEMA.model_validate(d))
+    assert any(f.startswith("line_total") for f in fails) and any(f.startswith("total") for f in fails)
+
+
+def test_load_pages_giant_pdf_page_renders_small(tmp_path):
+    Image.new("RGB", (1000, 1000), "white").save(tmp_path / "huge.pdf", "PDF", resolution=5)  # 14400 pt page
+    [png] = pipeline.load_pages(tmp_path / "huge.pdf")
+    assert max(Image.open(io.BytesIO(png)).size) <= pipeline.MAX_SIDE
+
+
+def test_load_pages_rejects_too_many_pages(tmp_path):
+    pages = [Image.new("RGB", (50, 50), "white") for _ in range(pipeline.MAX_PAGES + 1)]
+    pages[0].save(tmp_path / "many.pdf", "PDF", save_all=True, append_images=pages[1:])
+    with pytest.raises(ValueError, match="pages"):
+        pipeline.load_pages(tmp_path / "many.pdf")
+
+
+def test_load_pages_decompression_bomb_is_value_error(tmp_path, monkeypatch):
+    Image.new("RGB", (100, 100), "white").save(tmp_path / "big.png")
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)   # 10 000 px > 2× limit → bomb error
+    with pytest.raises(ValueError):
+        pipeline.load_pages(tmp_path / "big.png")
