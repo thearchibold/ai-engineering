@@ -1,3 +1,4 @@
+import random
 from datetime import date
 from decimal import Decimal as D
 
@@ -87,3 +88,34 @@ def test_profile_loader_rejects_bad_names():
     for bad in ["../etc", "Supplier", "nope"]:
         with pytest.raises(ValueError):
             load_profile(bad)
+
+
+# --- Task 3: synthetic invoice generator -------------------------------------
+
+def test_generated_truth_is_valid_and_consistent():
+    from generate import make_invoice
+    P = load_profile("supplier_invoice")
+    rng = random.Random(1)
+    for lang in ["de", "en"] * 20:
+        inv = P.SCHEMA.model_validate(make_invoice(rng, lang))
+        assert P.checks(inv) == []
+
+
+def test_generator_is_seeded():
+    from generate import make_invoice
+    assert make_invoice(random.Random(7), "de") == make_invoice(random.Random(7), "de")
+
+
+def test_generator_font_has_german_and_currency_glyphs():
+    from PIL import Image, ImageDraw
+    from generate import _font
+    font = _font(20)
+
+    def pixels(ch):
+        im = Image.new("L", (40, 40))
+        ImageDraw.Draw(im).text((5, 5), ch, font=font, fill=255)
+        return im.tobytes()
+
+    missing = pixels("\ue000")                          # private-use char → "missing glyph" box
+    for ch in "äöüßÄÖÜ€£":
+        assert pixels(ch) != missing, ch
