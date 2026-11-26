@@ -49,8 +49,15 @@ LIST_SORT_KEYS = {"vat": "rate"}
 EXTRACT_PROMPT = """You extract data from a supplier invoice. The invoice text below was \
 produced by OCR and may be in German or English.
 
+The text has two parts: a markdown layout (good for tables) and a list of all text lines \
+(more complete, but without table structure). Use both.
+
 Rules:
 - Use only values that appear in the document. Never invent a value.
+- supplier = the company that issued the invoice (letterhead, usually next to its VAT ID). \
+It is NOT the recipient listed under "Rechnung an" / "Bill to".
+- subtotal = the net total of all lines (Nettobetrag / Subtotal), before VAT. It equals the \
+sum of the line totals.
 - Numbers: plain decimals with a dot, no thousands separators (1.234,56 → 1234.56).
 - Dates: YYYY-MM-DD (26.11.2026 → 2026-11-26).
 - VAT rates: percent as a number (19 % → 19).

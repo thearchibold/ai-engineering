@@ -1,8 +1,12 @@
+import io
+import json
 import random
+from pathlib import Path
 from datetime import date
 from decimal import Decimal as D
 
 import pytest
+from PIL import Image
 
 from harness.profiles import list_profiles, load_profile
 from harness.normalize import find_dates, find_numbers, norm_text, parse_number, squash
@@ -119,3 +123,105 @@ def test_generator_font_has_german_and_currency_glyphs():
     missing = pixels("\ue000")                          # private-use char → "missing glyph" box
     for ch in "äöüßÄÖÜ€£":
         assert pixels(ch) != missing, ch
+
+
+# --- Task 4: pipeline -----------------------------------------------------------
+
+from harness import pipeline  # noqa: E402
+
+
+def test_strip_grounding():
+    t = "<|ref|>title<|/ref|><|det|>[[1,2,3,4]]<|/det|>\n# Rechnung\n<|ref|>text<|/ref|><|det|>[[5,6,7,8]]<|/det|>\nRE-1"
+    assert pipeline.strip_grounding(t).split() == ["#", "Rechnung", "RE-1"]
+
+
+def test_strip_grounding_ollama_format():
+    # Ollama drops the special tokens, leaving text followed by its box
+    t = "RECHNUNG[[55, 57, 264, 82]]\nUSt-IdNr.DE789658324[[680, 74, 911, 89]]\n294936[[57, 172, 121, 188]]"
+    assert pipeline.strip_grounding(t) == "RECHNUNG\nUSt-IdNr.DE789658324\n294936"
+
+
+def test_ocr_page_runs_both_passes_and_caches(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def gen(model, prompt, **kw):
+        calls.append(prompt)
+        text = "| a | b |" if prompt == pipeline.OCR_PROMPTS["markdown"] else "Kelly Inc[[1, 2, 3, 4]]"
+        return {"response": text, "total_duration": 1e9, "load_duration": 0}
+    monkeypatch.setattr(pipeline.ollama, "generate", gen)
+    trace = pipeline._new_trace(Path("x.png"), "supplier_invoice", "pipeline")
+    text = pipeline.ocr_page(b"img", trace)
+    assert "| a | b |" in text and "Kelly Inc" in text and "[[" not in text
+    assert len(calls) == 2 and trace["ocr_cache_hits"] == 0
+    assert pipeline.ocr_page(b"img", trace) == text
+    assert len(calls) == 2 and trace["ocr_cache_hits"] == 1     # whole page served from cache
+
+
+def test_load_pages_upright_and_downscaled(tmp_path):
+    img = Image.new("RGB", (4000, 3000), "white")
+    exif = img.getexif(); exif[0x0112] = 6          # rotate 90° on display
+    img.save(tmp_path / "photo.jpg", exif=exif)
+    [png] = pipeline.load_pages(tmp_path / "photo.jpg")
+    out = Image.open(io.BytesIO(png))
+    assert out.size == (1536, 2048)                 # portrait, longest side 2048
+
+
+def test_load_pages_multipage_pdf(tmp_path):
+    pages = [Image.new("RGB", (800, 1000), "white") for _ in range(2)]
+    pages[0].save(tmp_path / "two.pdf", "PDF", save_all=True, append_images=pages[1:])
+    assert len(pipeline.load_pages(tmp_path / "two.pdf")) == 2
+
+
+def test_load_pages_unreadable_file_is_value_error(tmp_path):
+    (tmp_path / "bad.pdf").write_bytes(b"%PDF-1.4 truncated")
+    with pytest.raises(ValueError):
+        pipeline.load_pages(tmp_path / "bad.pdf")
+
+
+OCR = "Rechnung RE-2026-0042 USt-IdNr. DE123456789 Datum 26.11.2026 Gesamt 39,25"
+
+
+def test_validate_rejects_junk():
+    P = load_profile("supplier_invoice")
+    for raw in ["not json", '{"supplier_name": null}', "Here is the JSON: {}"]:
+        data, fails = pipeline.validate(raw, OCR, P)
+        assert data is None and fails[0].startswith("schema:")
+
+
+def test_validate_grounding():
+    P = load_profile("supplier_invoice")
+    good = valid_invoice().model_dump_json()
+    assert pipeline.validate(good, OCR, P)[1] == []
+    bad = valid_invoice().model_copy(update={"invoice_number": "RE-2026-0043"}).model_dump_json()
+    assert any(f.startswith("grounding:invoice_number") for f in pipeline.validate(bad, OCR, P)[1])
+
+
+def fake_generate(responses):
+    calls = []
+
+    def gen(model, prompt, **kw):
+        calls.append(prompt)
+        r = responses.pop(0) if model == pipeline.EXTRACT_MODEL else OCR
+        return {"response": r, "total_duration": 1e9, "load_duration": 0}
+    return gen, calls
+
+
+def test_retry_then_ok(tmp_path, monkeypatch):
+    Image.new("RGB", (100, 100), "white").save(tmp_path / "a.png")
+    gen, calls = fake_generate(["not json", valid_invoice().model_dump_json()])
+    monkeypatch.setattr(pipeline.ollama, "generate", gen)
+    monkeypatch.chdir(tmp_path)
+    r = pipeline.run_pipeline(tmp_path / "a.png", use_cache=False)
+    assert r.status == "ok" and r.trace["attempts"] == 2
+    assert "It failed these checks" in calls[-1]
+    assert Path(r.trace["trace_path"]).exists()
+
+
+def test_two_failures_need_review(tmp_path, monkeypatch):
+    Image.new("RGB", (100, 100), "white").save(tmp_path / "a.png")
+    gen, _ = fake_generate(["not json", "still not json"])
+    monkeypatch.setattr(pipeline.ollama, "generate", gen)
+    monkeypatch.chdir(tmp_path)
+    r = pipeline.run_pipeline(tmp_path / "a.png", use_cache=False)
+    assert r.status == "needs_review" and r.failed_checks[0].startswith("schema:")
