@@ -1,0 +1,29 @@
+[project]
+name = "agent-factory"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "ddgs>=9.16.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "trafilatura>=2.4.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "factory"
+module-root = ""
+
+[project.scripts]
+factory = "factory.__main__:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -1,0 +1,13 @@
+[project]
+name = "agent-sdk"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.18.0",
+    "claude-agent-sdk>=0.2.190",
+    "httpx>=0.29.0",
+    "pymupdf>=2.2",
+    "qdrant-client>=1.20.0",
+]

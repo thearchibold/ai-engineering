@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+runs/
+cache/
+reports/
+.DS_Store
+.superpowers/

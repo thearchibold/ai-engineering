@@ -1,0 +1,12 @@
+# Eval question set: stable facts that official documentation states plainly.
+# `facts` are short strings the answer should contain (case-insensitive).
+- question: What is AWS Verified Access and how is it different from a VPN?
+  facts: ["zero trust", "vpn"]
+- question: Can AWS security groups contain deny rules?
+  facts: ["allow rules"]
+- question: Which AWS service provides free public TLS certificates for load balancers?
+  facts: ["certificate manager"]
+- question: What is the maximum timeout of an AWS Lambda function?
+  facts: ["30 minutes"]   # docs (2026-12): max 1,800 s; was 15 min in older docs
+- question: What is the default port PostgreSQL listens on?
+  facts: ["5432"]

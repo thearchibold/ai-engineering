@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' file: data:; object-src 'self' file:; frame-src 'self' file:">
+  <title>Invoice Harness</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Invoice Harness</h1>
+    <span id="server-status" class="status-light" title="server status">● checking…</span>
+    <button id="settings-btn" type="button">⚙ Settings</button>
+  </header>
+
+  <form id="settings" hidden>
+    <label>Server URL <input id="server-url" type="url" required></label>
+    <label>API key <input id="api-key" type="password" autocomplete="off"></label>
+    <button type="submit">Save</button>
+  </form>
+
+  <div class="toolbar">
+    <label>Profile <select id="profile"></select></label>
+    <label>OCR model <select id="ocr-model"></select></label>
+    <button id="choose" type="button">Choose file…</button>
+    <span id="file-name" class="muted">no file chosen</span>
+    <button id="run" type="button" disabled>Run</button>
+    <span id="spinner" class="spinner" hidden aria-label="working"></span>
+    <span id="badge" class="badge" hidden></span>
+  </div>
+
+  <p id="message" class="message" role="alert" hidden></p>
+
+  <main>
+    <section id="preview" class="pane"><p class="muted">Preview appears here.</p></section>
+    <section id="result" class="pane"><p class="muted">Results appear here after Run.</p></section>
+  </main>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
