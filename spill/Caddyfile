@@ -1,0 +1,16 @@
+# Front door: the built Svelte app, and /api -> the backend (docker-compose.yml).
+#
+# SITE_ADDRESS=spill.example.com -> Caddy gets a certificate and serves HTTPS on 443.
+# Unset -> plain HTTP on port 80 (local testing).
+{$SITE_ADDRESS::80} {
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			flush_interval -1  # chat streams as Server-Sent Events: don't buffer
+		}
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

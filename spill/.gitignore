@@ -6,3 +6,4 @@ backend/training/adapters/
 models/
 frontend/node_modules
 frontend/dist
+.env

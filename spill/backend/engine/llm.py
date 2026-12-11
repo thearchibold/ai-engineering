@@ -30,7 +30,7 @@ def chat(messages: list[dict], *, model: str | None = None, format: dict | None 
 
 async def stream(messages: list[dict], *, model: str | None = None):
     async with httpx.AsyncClient(timeout=300) as client:
-        async with client.stream("POST", f"{C.OLLAMA_URL}/api/chat", json=_body(messages, model, True, None)) as r:
+        async with client.stream("POST", f"{C.OLLAMA_URL}/api/chat", json=_body(messages, model, True, {"num_predict": C.MAX_REPLY_TOKENS})) as r:
             if r.status_code != 200:
                 raise RuntimeError(f"Ollama returned {r.status_code}: {(await r.aread()).decode()[:200]}")
             async for line in r.aiter_lines():

@@ -2,6 +2,11 @@ from engine.guard import split_sentences, leaks, guarded
 
 CHARS = ["Mr. Wickham", "Elizabeth Bennet", "Darcy"]
 
+def test_split_sentences_keeps_honorifics():
+    assert split_sentences("Mrs. Bennet is furious. Mr. Bennet is not. Dr. Who? Hmm") == (
+        ["Mrs. Bennet is furious.", "Mr. Bennet is not.", "Dr. Who?"], "Hmm")
+
+
 def test_split_sentences():
     assert split_sentences('Hi there! She said "no." And then') == (["Hi there!", 'She said "no."'], "And then")
 

@@ -32,6 +32,7 @@ STORY_CHAPTERS = 15
 RESUME_AFTER = 1800  # seconds of silence before the partner greets you again
 TEACHER_WORDS = 3000
 TEMPERATURE = 0.7
+MAX_REPLY_TOKENS = 300  # a burst is a few sentences; stops a small model looping forever
 
 SYSTEM = (
     "You are the reader's best friend who has already read this book and can't wait to gossip. "
