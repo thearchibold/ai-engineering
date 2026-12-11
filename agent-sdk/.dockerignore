@@ -1,0 +1,11 @@
+# Allowlist: the build only needs the agent's code. Keeps data/, models/, adapters/ (GBs),
+# documents and .venv out of the build context.
+*
+!pyproject.toml
+!uv.lock
+!agent.py
+!server.py
+!vector.py
+!constants.py
+!chat.html
+!widget.js

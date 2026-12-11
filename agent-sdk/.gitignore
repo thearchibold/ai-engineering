@@ -9,6 +9,14 @@ wheels/
 # Virtual environments
 .venv
 memory.md
+memory/
 
 # Personal documents indexed for RAG stay local
 *.pdf
+
+# Fine-tuning outputs: generated data, adapters, merged models (GBs)
+data/
+.env
+adapters/
+models/
+tools/

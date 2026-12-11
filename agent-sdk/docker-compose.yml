@@ -1,0 +1,95 @@
+# The whole chatbot on one machine: Caddy -> N agents -> Ollama, Qdrant, Redis.
+#
+#   docker compose up -d --build                                       # start (first run imports the model)
+#   docker compose run --rm agent python vector.py documents/<tenant>  # add/refresh a tenant's documents, live
+#   docker compose up -d --scale agent=4                               # more agents, live
+#   open http://<host>/<tenant>
+#
+# Every service is found through an environment variable (OLLAMA_URL, QDRANT_HOST,
+# REDIS_URL), so any of them can move out of this file later (managed Redis, Qdrant Cloud,
+# Ollama on a GPU machine) without changing the agent.
+#
+# Only Caddy's ports are published: agents, Ollama, Qdrant and Redis are reachable from
+# this network, not from the internet.
+#
+# The fine-tuned model comes from ./models/<FIELD>/ (model.gguf + Modelfile, written by
+# `fine-tuning.py --step export`). Copy that folder to the server along with this file.
+
+x-model: &model
+  MODEL: ${MODEL:-cs-legal-and-management-consultancy}
+
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}  # your domain, for automatic HTTPS
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data  # certificates
+    depends_on: [agent]
+
+  # Stateless apart from open conversations (memory is in Redis), so it scales sideways.
+  agent:
+    build: .
+    restart: unless-stopped
+    deploy:
+      replicas: ${AGENTS:-2}
+    environment:
+      <<: *model
+      OLLAMA_URL: http://ollama:11434
+      QDRANT_HOST: qdrant
+      REDIS_URL: redis://redis:6379/0
+      MAX_CONVERSATIONS: ${MAX_CONVERSATIONS:-20}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}  # sites that may embed widget.js, comma-separated
+    volumes:
+      - ./documents:/app/documents:ro  # one folder per tenant; re-index after changing it
+    depends_on:
+      ollama-init: {condition: service_completed_successfully}
+      qdrant: {condition: service_started}
+      redis: {condition: service_started}
+
+  ollama:
+    image: ollama/ollama:0.40.21  # same as development: 0.40's template handling is tested
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"  # keep models loaded: reloading on a CPU server takes seconds
+      # Requests answered at the same time; the rest queue. Each slot holds an 8k-token
+      # context, ~1 GB of RAM for this model. On a CPU, more slots share the same cores.
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}
+    volumes: [ollama:/root/.ollama]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  # One-off: pulls the embedding model and imports the fine-tuned one, then exits.
+  # Safe to repeat: both are skipped/fast when already there.
+  ollama-init:
+    image: ollama/ollama:0.40.21
+    environment:
+      <<: *model
+      OLLAMA_HOST: ollama:11434
+    volumes:
+      - ./models/${FIELD:-legal-and-management-consultancy}:/model:ro
+    entrypoint: ["sh", "-c", "ollama pull nomic-embed-text && ollama create \"$$MODEL\" -f /model/Modelfile"]
+    depends_on:
+      ollama: {condition: service_healthy}
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    restart: unless-stopped
+    volumes: [qdrant:/qdrant/storage]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]  # memory survives restarts
+    volumes: [redis:/data]
+
+volumes:
+  caddy:
+  ollama:
+  qdrant:
+  redis:
