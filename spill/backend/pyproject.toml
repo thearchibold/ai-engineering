@@ -1,0 +1,15 @@
+[project]
+name = "spill-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "uvicorn", "httpx", "redis", "qdrant-client", "pymupdf", "itsdangerous"]
+
+[project.optional-dependencies]
+train = ["mlx-lm>=0.32.2"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "fakeredis"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
