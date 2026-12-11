@@ -1,8 +1,14 @@
-"""Gossip prompt assembly: what the chat model sees. Pure functions; the turn formats are pinned
-(the fine-tuning data reuses them exactly)."""
+"""Gossip: prompt assembly (pure; the turn formats are pinned, the fine-tuning data reuses them exactly)
+and the conversation itself (per-friend progress and history in Redis)."""
 
 import json
+import random
+import sys
+import threading
+import time
+import traceback
 
+from engine import books, guard, llm, memory
 from engine import constants as C
 
 
@@ -74,3 +80,150 @@ def allowed_names(book: dict, chapter: int, told_until: int) -> set[str]:
     for b in (cur["beats"][:told_until] if cur else []):
         names.update(b["who"])
     return names
+
+
+# --- The conversation. Redis keys per friend and book: progress: (hash), history: (list of JSON), sent:, lock:
+
+RESUME = {"content": "Okay, where were we... 👀", "actions": ["Remind me!", "Go on ▸"]}
+
+
+class EndOfChapter(Exception):
+    pass
+
+
+def _k(kind: str, user: str, book_id: str) -> str:
+    return f"{kind}:{user}:{book_id}"
+
+
+def _background(fn, *args, **kwargs) -> None:
+    """Fire and forget in a thread (open_chat is sync, run by FastAPI with no event loop); errors go to stderr."""
+    def run():
+        try:
+            fn(*args, **kwargs)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _state(r, user: str, book_id: str, book: dict) -> dict:
+    """Progress clamped to the current book.json, so a re-prepared, shorter book never crashes."""
+    p = r.hgetall(_k("progress", user, book_id))
+    chapters = len(book["chapters"])
+    chapter = min(max(int(p.get("chapter", 1)), 1), chapters)
+    beats = len(book["chapters"][chapter - 1]["beats"])
+    beat = min(max(int(p.get("beat", 0)), 0), beats)
+    return {"chapter": chapter, "chapters": chapters, "beat": beat, "beats": beats, "end_of_chapter": beat == beats}
+
+
+def state(r, user: str, book_id: str) -> dict:
+    return _state(r, user, book_id, books.load_book(book_id))
+
+
+def _history(r, user: str, book_id: str) -> list[dict]:
+    return [json.loads(m) for m in r.lrange(_k("history", user, book_id), 0, -1)]
+
+
+def _push(r, user: str, book_id: str, *turns: dict) -> None:
+    r.rpush(_k("history", user, book_id), *(json.dumps({"t": time.time(), **t}) for t in turns))
+
+
+def open_chat(r, user: str, book_id: str, now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    book = books.load_book(book_id)
+    st = _state(r, user, book_id, book)
+    history = _history(r, user, book_id)
+    opener = None
+    if not history and st["beat"] == 0:
+        ops = book["openers"] if st["chapter"] == 1 else book["chapters"][st["chapter"] - 1]["openers"]
+        if ops:  # a flagged book can have none
+            o = random.choice(ops)
+            opener = {"content": o["text"], "actions": o["actions"]}
+    elif (st["beat"] > 0 and history and history[-1]["kind"] != "opener"
+          and now - history[-1]["t"] > C.RESUME_AFTER):
+        opener = dict(RESUME)
+        r.hset(_k("progress", user, book_id), "recap", 1)
+    if opener:
+        turn = {"role": "assistant", "kind": "opener", "show": opener["content"], "t": now, **opener}
+        _push(r, user, book_id, turn)
+        history.append(turn)
+        # warm-up: load the model and its prompt cache while the friend reads the opener
+        _background(llm.chat, build_messages(book, st["chapter"], history), options={"num_predict": 1})
+    shown = [{"role": m["role"], "show": m["show"], **({"actions": m["actions"]} if "actions" in m else {})}
+             for m in history]
+    return st | {"title": book["title"], "author": book["author"],
+                 "toc": [{"n": c["n"], "title": c["title"]} for c in book["chapters"]], "history": shown}
+
+
+def _reply(book: dict, chapter: int, history: list[dict], content: str, allowed: set[str]):
+    def make_stream(note: str | None, prefix: str):
+        msgs = build_messages(book, chapter, history, content + (f"\n{note}" if note else ""))
+        if prefix:
+            # Checked 2026-12-11 on qwen3:1.7b via Ollama: a trailing assistant message is continued
+            # ("Once upon a time" -> ", a lonely rabbit..."), not restarted, so the prefill works.
+            msgs.append({"role": "assistant", "content": prefix})
+        return llm.stream(msgs)
+    return guard.guarded(make_stream, book["introduced"], allowed)
+
+
+def go(r, user: str, book_id: str, friend: str | None = None):
+    """The next burst of the chapter. Raises EndOfChapter here, before any streaming, if no beats are left."""
+    book = books.load_book(book_id)
+    st = _state(r, user, book_id, book)
+    if st["end_of_chapter"]:
+        raise EndOfChapter
+    return _go(r, user, book_id, book, st["chapter"], st["beat"], friend)
+
+
+async def _go(r, user, book_id, book, chapter, beat, friend):
+    progress = _k("progress", user, book_id)
+    beats = book["chapters"][chapter - 1]["beats"]
+    end = next_burst(beats, beat)
+    recap = beats[beat - 1]["what"] if beat and r.hget(progress, "recap") == "1" else None
+    content = spill_turn(chapter, beats, beat, end, friend, recap)
+    said = []
+    async for s in _reply(book, chapter, _history(r, user, book_id), content, allowed_names(book, chapter, end)):
+        said.append(s)
+        yield s
+    # only reached when the stream ended cleanly: a failure or a closed connection changes nothing
+    text = " ".join(said)
+    _push(r, user, book_id, {"role": "user", "kind": "spill", "content": content, "show": friend or "Go on ▸"},
+          {"role": "assistant", "kind": "reply", "content": text, "show": text})
+    r.hset(progress, mapping={"chapter": chapter, "beat": end, "recap": 0})
+
+
+async def message(r, user: str, book_id: str, text: str):
+    """Answer a typed message with earlier-chapter passages and memories. The cursor doesn't move."""
+    book = books.load_book(book_id)
+    st = _state(r, user, book_id, book)
+    chapter, sent = st["chapter"], _k("sent", user, book_id)
+    # ponytail: a passage is never resent, even after trim() drops the turn that carried it; clear sent ids on trim if that bites
+    passages = [p for p in books.search(book_id, text, chapter) if not r.sismember(sent, p["id"])]
+    content = friend_turn(text, passages, memory.recall(r, user, book_id, chapter))
+    said = []
+    async for s in _reply(book, chapter, _history(r, user, book_id), content,
+                          allowed_names(book, chapter, st["beat"])):
+        said.append(s)
+        yield s
+    reply = " ".join(said)
+    _push(r, user, book_id, {"role": "user", "kind": "friend", "content": content, "show": text},
+          {"role": "assistant", "kind": "reply", "content": reply, "show": reply})
+    if passages:  # marked sent only once they're in history
+        r.sadd(sent, *(p["id"] for p in passages))
+    _background(memory.remember, r, user, book_id, chapter, text)
+
+
+def jump(r, user: str, book_id: str, n: int) -> dict:
+    if not 1 <= n <= len(books.load_book(book_id)["chapters"]):
+        raise ValueError(f"no chapter {n}")
+    r.hset(_k("progress", user, book_id), mapping={"chapter": n, "beat": 0, "recap": 0})
+    r.delete(_k("history", user, book_id), _k("sent", user, book_id))
+    return open_chat(r, user, book_id)
+
+
+# ponytail: the lock expires after 120 s so a crashed worker can't wedge a friend; a reply streaming longer loses it
+def try_lock(r, user: str, book_id: str) -> bool:
+    return bool(r.set(_k("lock", user, book_id), 1, nx=True, ex=120))
+
+
+def unlock(r, user: str, book_id: str) -> None:
+    r.delete(_k("lock", user, book_id))
