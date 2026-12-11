@@ -14,4 +14,4 @@ dev = ["pytest", "pytest-asyncio", "fakeredis"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
-filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning", "ignore:Using `httpx` with `starlette.testclient`:DeprecationWarning"]
+filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning", "ignore:Using `httpx` with `starlette.testclient`"]
