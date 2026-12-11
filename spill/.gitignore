@@ -7,3 +7,6 @@ models/
 frontend/node_modules
 frontend/dist
 .env
+backend/training/books/
+backend/training/fused/
+backend/training/tools/

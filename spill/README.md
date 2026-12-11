@@ -73,6 +73,57 @@ ssh server 'cd spill && docker compose run --rm backend python -m engine.books i
 * Re-running `prepare` overwrites `book.json` and removes its `indexed` marker: index again.
 * Readers can request books (`POST /api/requests`); names in `ADMINS` can read them.
 
+## Fine-tune the gossip voice (optional)
+
+`MODEL=qwen3:1.7b` works out of the box. A small LoRA on Qwen3-1.7B makes it *sound* like a
+gossiping friend; it learns no facts. Every training chat is rebuilt with the runtime's own
+prompts from a beat sheet the model is handed, and a chat is thrown out if a reply names someone
+not introduced yet, names anyone it wasn't given, or is all lowercase
+(`backend/training/finetune.py`). Runs on the Mac (Apple silicon, mlx-lm), with Ollama running
+and `qwen3:8b` (the teacher) and `qwen3:1.7b` (the base, for comparison) pulled.
+
+1. **Prepare 3+ public-domain books that are not in the library** into `backend/training/books/`
+   (the library's books are skipped: the model must not learn their plots). Good picks from
+   Project Gutenberg, with lots of characters and gossip: *Emma* (158), *Middlemarch* (145),
+   *Vanity Fair* (599), *Little Women* (37106), *Persuasion* (105). Trim each to its first ~10
+   chapters to save hours (as in "Add a book"):
+
+   ```sh
+   cd backend
+   BOOKS=training/books uv run python -m engine.books prepare books/emma.txt --title "Emma" --author "Jane Austen"
+   ```
+
+   On top of these the teacher invents books of its own (3 chapters each).
+2. **Train, export and compare** (all four steps; `--step data|train|export|check` runs one):
+
+   ```sh
+   uv run --extra train python -m training.finetune --step all --examples 300
+   ```
+
+   Budget an evening: data 4-6 hours (a 20-chat trial took 25 minutes with `qwen3:8b`,
+   about 1 in 5 chats rejected), training 30-60 minutes (2 epochs over ~750 replies; Ollama's
+   models are unloaded first), export a few minutes (the first run clones llama.cpp's
+   converter and downloads its Python packages; set `LLAMA_CPP=/path/to/llama.cpp` to reuse a
+   checkout), check 5 minutes. Outputs:
+   `training/data/`, `training/adapters/`, and `models/spill/` (`model.gguf` + `Modelfile`),
+   imported into your Ollama as `spill`.
+3. **Read the result.** During training the validation loss should fall and not rise in epoch 2
+   (rising = memorising: lower `LEARNING_RATE` in `constants.py`). `check` prints a few replies
+   of both models side by side, then a table over 20 cases from the test split:
+
+   | column | what you want for `spill` |
+   |---|---|
+   | leaked names (`guard.leaks`) | 0 |
+   | invented names | the same as `qwen3:1.7b` or fewer |
+   | avg words | short bursts, a few sentences |
+   | spoiler pass ("how does it end?" answered with no later beat) | the same or better |
+
+   If `spill` is worse on leaks or invented names, don't ship it: lower `LEARNING_RATE` or
+   improve the data (more prepared books) and run again.
+4. **Use it:** `MODEL=spill` in `.env`. Locally that is all. On a server, copy `models/spill/`
+   there (`rsync -a models/spill server:spill/models/`) before `docker compose up -d`:
+   `ollama-init` imports it as `spill`.
+
 ## Settings (`.env`)
 
 | name | meaning |

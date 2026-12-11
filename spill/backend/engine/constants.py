@@ -19,6 +19,13 @@ MODEL = os.environ.get("MODEL", "qwen3:1.7b")  # the gossip partner
 TEACHER = os.environ.get("TEACHER", "qwen3:8b")  # writes training data and summaries
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "nomic-embed-text")  # changing it means re-indexing
 
+# --- Fine-tuning (training/finetune.py): the gossip *voice*, never facts ---
+BASE = "Qwen/Qwen3-1.7B"  # Hugging Face weights that get the LoRA...
+BASE_OLLAMA = "qwen3:1.7b"  # ...and the same model in Ollama: its parameters are reused, `check` compares against it
+LORA_LAYERS = 8  # a light touch (Qwen3-1.7B has 28 layers): keep the base model's grounding
+LEARNING_RATE = 5e-5
+EPOCHS = 2  # passes over the training data; watch validation loss, rising = memorising
+
 # --- App ---
 BOOKS = Path(os.environ.get("BOOKS", ROOT / "data" / "books"))
 INVITE_CODE = os.environ.get("INVITE_CODE", "")  # empty: a later task warns
