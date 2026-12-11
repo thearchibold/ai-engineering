@@ -1,0 +1,29 @@
+:root {
+  --bg: #fff4ec;
+  --card: #ffffff;
+  --ink: #2b1b2e;
+  --muted: #6e5a70;
+  --pink: #d6336c;
+  --pink-ink: #ffffff;
+  --partner: #ffffff;
+  --friend: #7c3aed;
+  --line: #f0d9cc;
+  --font: 'Fredoka', ui-rounded, 'Segoe UI', system-ui, sans-serif;
+  --body: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.45 var(--body); }
+#app { height: 100%; max-width: 520px; margin: 0 auto; }
+h1, h2, h3 { font-family: var(--font); margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; min-height: 44px; border-radius: 999px; border: 2px solid var(--pink); background: var(--card); color: var(--pink); padding: 0 18px; font-weight: 600; }
+button.primary { background: var(--pink); color: var(--pink-ink); }
+button:disabled { opacity: .5; cursor: default; }
+button.link { border: 0; background: none; color: var(--muted); padding: 0 8px; }
+:focus-visible { outline: 3px solid var(--friend); outline-offset: 2px; }
+input, textarea { min-height: 44px; border: 2px solid var(--line); border-radius: 16px; padding: 8px 14px; background: var(--card); width: 100%; }
+label { display: block; font-weight: 600; margin: 14px 0 4px; }
+.screen { padding: 20px 16px; }
+.err { color: #b00020; font-weight: 600; margin: 8px 0; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
