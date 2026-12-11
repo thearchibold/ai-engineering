@@ -157,3 +157,34 @@ async def test_guard_retry_gets_prefill_and_note(r, fake_stream):
     assert retry[-1] == {"role": "assistant", "content": "Darcy came."}
     assert "Don't mention Wickham" in retry[-2]["content"]
     assert g.open_chat(r, "ana", "bk")["history"][-1]["show"] == " ".join(out) == "Darcy came. Bye."
+
+
+async def test_go_guard_drops_everything_saves_nothing(r, fake_stream):
+    g.jump(r, "ana", "bk", 2)
+    fake_stream.replies = ["Wickham came. ", "Wickham again."]   # first leaks, retry leaks too
+    with pytest.raises(RuntimeError):
+        [s async for s in g.go(r, "ana", "bk")]
+    assert g.state(r, "ana", "bk")["beat"] == 0
+    assert len(g.open_chat(r, "ana", "bk")["history"]) == 1     # just the chapter opener
+
+
+async def test_message_guard_drops_everything_saves_nothing(r, fake_stream, searched):
+    g.jump(r, "ana", "bk", 2)
+    fake_stream.replies = ["Darcy is here. ", "Darcy again."]     # Darcy isn't told yet at beat 0
+    with pytest.raises(RuntimeError):
+        [s async for s in g.message(r, "ana", "bk", "hm?")]
+    assert len(g.open_chat(r, "ana", "bk")["history"]) == 1
+    assert not r.exists("sent:ana:bk")
+
+
+async def test_failure_after_a_full_sentence_saves_nothing(r, fake_stream):
+    g.jump(r, "ana", "bk", 2)
+    fake_stream.replies = ["Yes. " + "x" * 10]                   # first piece is "Yes. ", then it fails
+    fake_stream.fail_after = 1
+    out = []
+    with pytest.raises(RuntimeError):
+        async for s in g.go(r, "ana", "bk"):
+            out.append(s)
+    assert out == ["Yes."]
+    assert g.state(r, "ana", "bk")["beat"] == 0
+    assert all(m.get("kind") != "reply" for m in g.open_chat(r, "ana", "bk")["history"])

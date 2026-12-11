@@ -1,6 +1,8 @@
 """Gossip: prompt assembly (pure; the turn formats are pinned, the fine-tuning data reuses them exactly)
 and the conversation itself (per-friend progress and history in Redis)."""
 
+import asyncio
+import contextlib
 import json
 import random
 import sys
@@ -181,14 +183,20 @@ async def _go(r, user, book_id, book, chapter, beat, friend):
     recap = beats[beat - 1]["what"] if beat and r.hget(progress, "recap") == "1" else None
     content = spill_turn(chapter, beats, beat, end, friend, recap)
     said = []
-    async for s in _reply(book, chapter, _history(r, user, book_id), content, allowed_names(book, chapter, end)):
-        said.append(s)
-        yield s
+    async with contextlib.aclosing(_reply(book, chapter, _history(r, user, book_id), content,
+                                          allowed_names(book, chapter, end))) as stream:
+        async for s in stream:
+            said.append(s)
+            yield s
     # only reached when the stream ended cleanly: a failure or a closed connection changes nothing
+    if not said:
+        raise RuntimeError("guard dropped the whole reply")
     text = " ".join(said)
-    _push(r, user, book_id, {"role": "user", "kind": "spill", "content": content, "show": friend or "Go on ▸"},
-          {"role": "assistant", "kind": "reply", "content": text, "show": text})
-    r.hset(progress, mapping={"chapter": chapter, "beat": end, "recap": 0})
+    with r.pipeline() as tx:  # MULTI/EXEC: history and cursor move together
+        _push(tx, user, book_id, {"role": "user", "kind": "spill", "content": content, "show": friend or "Go on ▸"},
+              {"role": "assistant", "kind": "reply", "content": text, "show": text})
+        tx.hset(progress, mapping={"chapter": chapter, "beat": end, "recap": 0})
+        tx.execute()
 
 
 async def message(r, user: str, book_id: str, text: str):
@@ -197,26 +205,35 @@ async def message(r, user: str, book_id: str, text: str):
     st = _state(r, user, book_id, book)
     chapter, sent = st["chapter"], _k("sent", user, book_id)
     # ponytail: a passage is never resent, even after trim() drops the turn that carried it; clear sent ids on trim if that bites
-    passages = [p for p in books.search(book_id, text, chapter) if not r.sismember(sent, p["id"])]
+    found = await asyncio.to_thread(books.search, book_id, text, chapter)  # embed + Qdrant: off the loop
+    # ponytail: recall and the Redis reads stay on the loop (local, sub-ms); to_thread them if Redis goes remote
+    passages = [p for p in found if not r.sismember(sent, p["id"])]
     content = friend_turn(text, passages, memory.recall(r, user, book_id, chapter))
     said = []
-    async for s in _reply(book, chapter, _history(r, user, book_id), content,
-                          allowed_names(book, chapter, st["beat"])):
-        said.append(s)
-        yield s
+    async with contextlib.aclosing(_reply(book, chapter, _history(r, user, book_id), content,
+                                          allowed_names(book, chapter, st["beat"]))) as stream:
+        async for s in stream:
+            said.append(s)
+            yield s
+    if not said:
+        raise RuntimeError("guard dropped the whole reply")
     reply = " ".join(said)
-    _push(r, user, book_id, {"role": "user", "kind": "friend", "content": content, "show": text},
-          {"role": "assistant", "kind": "reply", "content": reply, "show": reply})
-    if passages:  # marked sent only once they're in history
-        r.sadd(sent, *(p["id"] for p in passages))
+    with r.pipeline() as tx:
+        _push(tx, user, book_id, {"role": "user", "kind": "friend", "content": content, "show": text},
+              {"role": "assistant", "kind": "reply", "content": reply, "show": reply})
+        if passages:  # marked sent only once they're in history
+            tx.sadd(sent, *(p["id"] for p in passages))
+        tx.execute()
     _background(memory.remember, r, user, book_id, chapter, text)
 
 
 def jump(r, user: str, book_id: str, n: int) -> dict:
     if not 1 <= n <= len(books.load_book(book_id)["chapters"]):
         raise ValueError(f"no chapter {n}")
-    r.hset(_k("progress", user, book_id), mapping={"chapter": n, "beat": 0, "recap": 0})
-    r.delete(_k("history", user, book_id), _k("sent", user, book_id))
+    with r.pipeline() as tx:  # a crash mid-jump must not pair one chapter with another's history
+        tx.hset(_k("progress", user, book_id), mapping={"chapter": n, "beat": 0, "recap": 0})
+        tx.delete(_k("history", user, book_id), _k("sent", user, book_id))
+        tx.execute()
     return open_chat(r, user, book_id)
 
 
