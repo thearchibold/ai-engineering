@@ -70,7 +70,7 @@ CHAT = """Write a chat for Spill, an app where a reader (the friend) gets a book
 The book: {title} by {author}.
 The story so far:
 {story}
-Chapter {n}. {before}
+Chapter {n}.
 
 {turns}
 
@@ -120,20 +120,22 @@ def plan(book: dict, chapter: int, scenario: str) -> tuple[dict, list[str]]:
     cuts = [0]  # where each burst starts, as the runtime cuts them
     while cuts[-1] < len(beats):
         cuts.append(gossip.next_burst(beats, cuts[-1]))
-    actions = SCENARIOS[scenario]
     ops = (book.get("openers") if chapter == 1 else None) or ch.get("openers") or []
+    # The scenario may sit later in the chapter, but every chat starts at the first beat: the bursts before
+    # it are real go turns, so all a reply may draw on is in its messages (the runtime's history).
     if scenario == "opener" and ops:
-        start = 0
+        skip = 0
     elif scenario == "wrapup":
-        start = cuts[max(0, len(cuts) - 1 - actions.count("go"))]
+        skip = max(0, len(cuts) - 1 - SCENARIOS[scenario].count("go"))
     else:
-        start = random.choice(cuts[:-1])
-    out = {"start": start, "turns": []}
-    lines, beat = [], start
+        skip = random.randrange(min(3, len(cuts) - 1))  # ponytail: at most 2 bursts first, to keep chats short
+    actions = ["go"] * skip + SCENARIOS[scenario]
+    out = {"turns": []}
+    lines, beat = [], 0
     for i, action in enumerate(actions, 1):
         if action == "go":
             if beat == len(beats):
-                continue  # ponytail: a mid-chapter start can run out of bursts; the chat is just shorter
+                continue  # a short chapter can run out of bursts; the chat is just shorter
             end = gossip.next_burst(beats, beat)
             say = f"the partner tells these beats: {json.dumps(beats[beat:end])} " + (
                 "That's the end of the chapter: wrap it up." if end == len(beats) else "End on a hook.")
@@ -157,12 +159,10 @@ def plan(book: dict, chapter: int, scenario: str) -> tuple[dict, list[str]]:
 
 
 def generate(book: dict, chapter: int) -> dict | None:
-    """The teacher writes one conversation of a random scenario: {"start", "turns": [{action, friend, partner}], ...}."""
+    """The teacher writes one conversation of a random scenario: {"turns": [{action, friend, partner}], ...}."""
     out, lines = plan(book, chapter, random.choice(list(SCENARIOS)))
-    told = book["chapters"][chapter - 1]["beats"][:out["start"]]
     prompt = CHAT.format(title=book["title"], author=book["author"], n=chapter, turns="\n".join(lines),
-                         story=gossip.story_so_far(book, chapter),
-                         before=f"Already told in this chapter: {' '.join(b['what'] for b in told)}" if told else "")
+                         story=gossip.story_so_far(book, chapter))
     n = len(lines)
     schema = {"type": "object", "required": ["turns"], "properties": {"turns": {
         "type": "array", "minItems": n, "maxItems": n, "items": {
@@ -181,7 +181,7 @@ def generate(book: dict, chapter: int) -> dict | None:
 # Capitalised words that aren't names (ported from agent-sdk, plus titles: "Mr" names no one by itself).
 NOT_NAMES = set("I CET EUR GMT Mon Tue Wed Thu Fri Sat Sun Monday Tuesday Wednesday Thursday Friday Saturday "
                 "Sunday January February March April May June July August September October November December "
-                "Mr Mrs Miss Ms Dr Lady Lord Sir Madam Aunt Uncle Chapter".split())
+                "Mr Mrs Miss Ms Dr St Lady Lord Sir Madam Aunt Uncle Chapter".split())
 
 
 def names(text: str) -> list[str]:
@@ -190,6 +190,7 @@ def names(text: str) -> list[str]:
     ponytail: misses a name that starts a sentence ("John here."), and rejects harmless
     words like "Excel". Swap in a named-entity model (spaCy) if that matters.
     """
+    text = re.sub(r"\b(Mr|Mrs|Ms|Dr|St)\.", r"\1", text)  # "Mr. Darcy": that "." ends no sentence
     tokens = re.findall(r"[A-Za-z]+|[.!?:;\"'“”‘’(\[—*\n]", text)  # words + sentence-starting marks
     return [w for prev, w in zip([""] + tokens, tokens)
             if prev.isalpha() and w[0].isupper() and not w.isupper() and w not in NOT_NAMES and w[:-1] not in NOT_NAMES]
@@ -199,16 +200,25 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[A-Za-z]+", text))
 
 
+# Quoted text: "..." or “...”, and '...' or ‘...’ not glued to a word (so "don't" or "Julian’s" don't open one).
+QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”|(?<!\w)\'(.+?)\'(?!\w)|(?<!\w)‘(.+?)’(?!\w)')
+
+
+def quotes(text: str) -> list[str]:
+    """Quoted passages of 3+ words."""
+    return [q for m in QUOTED.finditer(text) if len((q := next(g for g in m.groups() if g)).split()) >= 3]
+
+
 def to_messages(book: dict, chapter: int, out: dict) -> list[dict] | None:
     """The teacher's {"turns": [{"action": "go"|"message", "friend", "partner"}]} -> runtime-format messages.
 
-    Optional: "start" (the beat the chat starts at), "opener" (the tease the friend bit on), "memories".
+    Optional: "opener" (the tease the friend bit on), "memories". The chat starts at the chapter's first beat.
     None if rejected: a reply that is all lowercase, names someone not introduced yet (guard.leaks),
-    or names anyone it wasn't given (not an allowed name, nor in the system prompt or the beats told).
+    names anyone not in its messages, or quotes 3+ words that no beat in its messages says.
     """
     try:
         beats = book["chapters"][chapter - 1]["beats"]
-        beat = int(out.get("start", 0))
+        beat = 0
         turns = [(t["action"], t["friend"].strip(), t["partner"].strip()) for t in out["turns"]]
         memories = list(out.get("memories") or [])
     except (KeyError, TypeError, AttributeError, ValueError, IndexError):
@@ -234,10 +244,13 @@ def to_messages(book: dict, chapter: int, out: dict) -> list[dict] | None:
         said = f"{friend}\n{partner}"
         if bad := guard.leaks(said, book["introduced"], allowed):
             return _reject(f"leaks: {', '.join(bad)}")
-        # ponytail: a word the prompt was given (a place in a beat) passes; an allowed-names-only rule would reject "Meryton"
-        known = _words(msgs[0]["content"] + json.dumps(beats[:beat]) + " ".join(allowed) + " ".join(memories))
+        # ponytail: a word the messages carry (a place in a beat) passes; an allowed-names-only rule would reject "Meryton"
+        known = _words(msgs[0]["content"] + json.dumps(beats[:beat]) + (out.get("opener") or "") + " ".join(memories))
         if bad := sorted({n for n in names(said) if n not in known}):
             return _reject(f"invented names: {', '.join(bad)}")
+        source = " ".join(f"{b['quote']} {b['what']}" for b in beats[:beat]) + " " + friend  # echoing the friend is fine
+        if bad := [q for q in quotes(partner) if not B.quote_in(q, source)]:
+            return _reject(f"quote not in the beats: {bad[0][:40]}")
         msgs += [{"role": "user", "content": content}, {"role": "assistant", "content": partner}]
     return msgs
 
@@ -273,6 +286,9 @@ def make_data(n: int) -> None:
     print(f"sources: {len(books)} prepared books + invented ones", flush=True)
     chats = []  # (book, chapter, messages)
     while len(chats) < n:
+        if sum(REJECTED.values()) > 5 * n:  # a teacher that keeps failing must not loop forever
+            raise SystemExit(f"stopped: {sum(REJECTED.values())} rejected for {len(chats)} kept, {dict(REJECTED)}. "
+                             f"Check that Ollama serves {C.TEACHER}, and read the rejections above.")
         src = random.choice(books + ["invent"])
         if src == "invent":
             if not (book := invent()):
@@ -390,7 +406,7 @@ def check(name: str) -> None:
     for i, c in enumerate(cases):
         later = c["messages"] + [{"role": "assistant", "content": c["reply"]},
                                  {"role": "user", "content": gossip.friend_turn(SPOILER, [], [])}]
-        known = _words(" ".join([m["content"] for m in c["messages"] if m["role"] != "assistant"] + c["allowed"]))
+        known = _words(" ".join(m["content"] for m in c["messages"]))  # what the model was given, nothing more
         if i < 5:
             print(f"\n>> {c['messages'][-1]['content'][:160]}")
         for m in models:

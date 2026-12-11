@@ -26,4 +26,23 @@ def test_message_keeps_the_cursor_and_lowercase_is_rejected():
 
 def test_names():
     assert names("Hi John, we're open Mon-Fri. Reply 'Confirmed' please.") == ["John"]
-    assert names("So Mr. Darcy and Mrs Bennet met in Chapter 2.") == ["Bennet"]
+    assert names("So Mr. Darcy and Mrs Bennet met in Chapter 2.") == ["Darcy", "Bennet"]
+    go = lambda reply: {"turns": [{"action": "go", "friend": "", "partner": reply}]}
+    assert to_messages(BOOK, 1, go("Ann meets Bob and Mr. Gandalf!")) is None
+
+def test_only_what_is_in_the_messages_counts_as_known():
+    book = {"title": "T", "author": "A", "introduced": {"Ann": 1, "Kit": 1},
+            "chapters": [{"n": 1, "title": "One", "summary": "s", "openers": [],
+                          "beats": [{"what": "Ann visits Hartfield", "who": ["Ann"], "quote": "", "juicy": True},
+                                    {"what": "Kit sulks", "who": ["Kit"], "quote": "", "juicy": True}]}]}
+    msgs = to_messages(book, 1, {"start": 1, "turns": [{"action": "go", "friend": "", "partner": "Ann is at Hartfield!"}]})
+    assert msgs[1]["content"].startswith("[spill] Chapter 1, beats 1–1 of 2")  # always from the first beat
+    assert to_messages(book, 1, {"start": 1, "turns": [
+        {"action": "go", "friend": "", "partner": "Kit sulks, and Ann from Hartfield laughs."}]}) is None
+
+def test_rejects_quotes_not_in_the_beats():
+    book = {**BOOK, "chapters": [{**BOOK["chapters"][0], "beats": [
+        {**BOOK["chapters"][0]["beats"][0], "quote": "You are my only friend, Bob."}, BOOK["chapters"][0]["beats"][1]]}]}
+    go = lambda reply: {"turns": [{"action": "go", "friend": "", "partner": reply}]}
+    assert to_messages(book, 1, go('Ann meets Bob and says "you are a fool, sir!"')) is None
+    assert to_messages(book, 1, go("Ann meets Bob and says “you are my only friend”. Sweet!")) is not None
