@@ -68,7 +68,7 @@ ssh server 'cd spill && docker compose run --rm backend python -m engine.books i
 * Prefer the plain-text file from Project Gutenberg (`.../cache/epub/1342/pg1342.txt`): it
   splits into the 61 chapters. The Gutenberg EPUB splits by page and gives 63 "chapters"
   including the title page and the licence, which you would have to delete from `book.json`.
-* The full book is 61 chapters of teacher calls (about an hour on an M-series Mac). For a quick
+* The full book is 61 chapters of teacher calls (the 6-chapter trim took 16 minutes with qwen3:8b on an M-series Mac, so budget 2-3 hours). For a quick
   try, trim the `.txt` to the Gutenberg header, the first chapters and the `*** END OF` line.
 * Re-running `prepare` overwrites `book.json` and removes its `indexed` marker: index again.
 * Readers can request books (`POST /api/requests`); names in `ADMINS` can read them.
