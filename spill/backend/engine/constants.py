@@ -23,6 +23,7 @@ EMBED_MODEL = os.environ.get("EMBED_MODEL", "nomic-embed-text")  # changing it m
 BOOKS = Path(os.environ.get("BOOKS", ROOT / "data" / "books"))
 INVITE_CODE = os.environ.get("INVITE_CODE", "")  # empty: a later task warns
 SESSION_SECRET = os.environ.get("SESSION_SECRET", "")  # empty: a later task warns
+HTTPS = os.environ.get("HTTPS", "") == "1"  # secure session cookie, set when served over HTTPS
 ADMINS = [a.strip() for a in os.environ.get("ADMINS", "").split(",") if a.strip()]
 
 # --- Chat ---
