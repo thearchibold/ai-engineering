@@ -13,3 +13,4 @@ dev = ["pytest", "pytest-asyncio", "fakeredis"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 pythonpath = ["."]
+filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning"]
