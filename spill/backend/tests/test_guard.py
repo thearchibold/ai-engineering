@@ -33,3 +33,29 @@ async def test_guarded_clean_reply_single_call():
         return gen()
     out = [s async for s in guarded(make_stream, CHARS, ["Darcy"])]
     assert out == ["Darcy refused.", "Rude!"] and calls == [None]
+
+def _tracked(parts, log, name):
+    async def gen():
+        try:
+            for p in parts:
+                yield p
+        finally:
+            log.append(f"closed {name}")
+    return gen()
+
+async def test_guarded_closes_first_stream_before_opening_second():
+    log = []
+    def make_stream(note, prefix):
+        log.append("open 2" if note else "open 1")
+        parts = ["Wickham is here. More."] if note is None else ["Fine."]
+        return _tracked(parts, log, "2" if note else "1")
+    out = [s async for s in guarded(make_stream, CHARS, [])]
+    assert out == ["Fine."]
+    assert log == ["open 1", "closed 1", "open 2", "closed 2"]
+
+async def test_guarded_early_stop_closes_stream():
+    log = []
+    g = guarded(lambda note, prefix: _tracked(["One. Two. Three."], log, "1"), CHARS, [])
+    assert await g.__anext__() == "One."
+    await g.aclose()
+    assert log == ["closed 1"]

@@ -26,18 +26,18 @@ def leaks(text: str, characters: Iterable[str], allowed: Iterable[str]) -> list[
 
 
 async def _sentences(stream: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Sentences from a stream; always closes the stream when done, stopped or failed."""
     buf = ""
-    async for piece in stream:
-        sents, buf = split_sentences(buf + piece)
-        for s in sents:
-            yield s
-    if buf.strip():
-        yield buf.strip()
-
-
-async def _close(gen) -> None:
-    if hasattr(gen, "aclose"):
-        await gen.aclose()
+    try:
+        async for piece in stream:
+            sents, buf = split_sentences(buf + piece)
+            for s in sents:
+                yield s
+        if buf.strip():
+            yield buf.strip()
+    finally:
+        if hasattr(stream, "aclose"):
+            await stream.aclose()
 
 
 async def guarded(
@@ -48,23 +48,23 @@ async def guarded(
     characters, allowed = list(characters), list(allowed)
     released: list[str] = []
     bad: list[str] = []
-    stream = make_stream(None, "")
-    sents = _sentences(stream)
-    async for s in sents:
-        bad = leaks(s, characters, allowed)
-        if bad:
-            break
-        released.append(s)
-        yield s
-    await _close(sents)
-    await _close(stream)
+    sents = _sentences(make_stream(None, ""))
+    try:
+        async for s in sents:
+            bad = leaks(s, characters, allowed)
+            if bad:
+                break
+            released.append(s)
+            yield s
+    finally:
+        await sents.aclose()
     if not bad:
         return
     note = f"Don't mention {', '.join(bad)} yet: they haven't appeared in the story."
-    stream = make_stream(note, " ".join(released))
-    sents = _sentences(stream)
-    async for s in sents:
-        if not leaks(s, characters, allowed):
-            yield s
-    await _close(sents)
-    await _close(stream)
+    sents = _sentences(make_stream(note, " ".join(released)))
+    try:
+        async for s in sents:
+            if not leaks(s, characters, allowed):
+                yield s
+    finally:
+        await sents.aclose()
