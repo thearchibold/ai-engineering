@@ -49,3 +49,52 @@ def test_openers_retry_on_leak(monkeypatch):
     monkeypatch.setattr(beats.llm, "chat", lambda *a, **k: next(replies))
     ops, flagged = beats.openers("chapter", "material", ["Wickham", "Darcy"], ["Darcy"])
     assert ops == clean["openers"] and flagged is False
+
+
+def test_beat_sheet_malformed_beat_never_crashes(monkeypatch):
+    for bad in ({"what": "x", "who": ["Voldemort"]}, {**BEAT, "who": ["Voldemort"], "quote": None}):
+        monkeypatch.setattr(beats.llm, "chat", lambda *a, **k: json.dumps({"summary": "s", "beats": [bad]}))
+        assert beats.beat_sheet(TEXT) == ({"summary": "", "beats": []}, True)
+
+
+def test_name_matches_across_line_wrap():
+    wrapped = "He saw Mr.\nDarcy at the door."
+    ok = {"summary": "s", "beats": [{**BEAT, "who": ["Mr. Darcy"], "quote": ""}]}
+    assert beats.check_sheet(ok, wrapped) is not None
+    assert beats.check_sheet({"summary": "s", "beats": [{**BEAT, "who": ["Dar"], "quote": ""}]}, wrapped) is None
+
+
+def test_teacher_call_contract(monkeypatch):
+    calls = []
+    def fake(messages, **k):
+        calls.append(k)
+        return json.dumps({"summary": "s", "beats": [BEAT]})
+    monkeypatch.setattr(beats.llm, "chat", fake)
+    beats.beat_sheet(TEXT)
+    k = calls[0]
+    assert k["model"] == beats.C.TEACHER and k["format"]["required"] and k["options"]["temperature"] == 0.3
+
+
+def test_openers_flagged_after_three_leaks(monkeypatch):
+    leak = json.dumps({"openers": [{"text": "Wickham is coming!", "actions": ["a", "b", "c"]}] * 3})
+    n = []
+    monkeypatch.setattr(beats.llm, "chat", lambda *a, **k: n.append(1) or leak)
+    ops, flagged = beats.openers("book", "m", ["Wickham"], [])
+    assert flagged is True and len(n) == 3 and len(ops) == 3
+
+
+def test_openers_malformed_json_does_not_crash(monkeypatch):
+    monkeypatch.setattr(beats.llm, "chat", lambda *a, **k: "nope")
+    assert beats.openers("chapter", "m", ["Wickham"], []) == ([], True)
+
+
+def test_beat_sheet_joins_parts(monkeypatch):
+    monkeypatch.setattr(beats.C, "TEACHER_WORDS", 3)
+    text = "Darcy one two\n\nElizabeth three four"
+    good = json.dumps({"summary": "A", "beats": [{**BEAT, "who": ["Darcy"], "quote": ""}]})
+    bad = json.dumps({"summary": "B", "beats": [{**BEAT, "who": ["Voldemort"]}]})
+    replies = iter([good, bad, bad, bad])
+    monkeypatch.setattr(beats.llm, "chat", lambda *a, **k: next(replies))
+    sheet, flagged = beats.beat_sheet(text)
+    assert sheet["summary"] == "A B" and [b["who"] for b in sheet["beats"]] == [["Darcy"], ["Voldemort"]]
+    assert flagged is True

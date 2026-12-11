@@ -21,7 +21,7 @@ _OPENERS = {"type": "object", "required": ["openers"], "properties": {
             "actions": {"type": "array", "minItems": 3, "maxItems": 3, "items": _STR}}}}}}
 
 _SHEET_PROMPT = (
-    "Turn this book text into a beat sheet. Give a one-paragraph summary and 3-12 beats in story order. "
+    "Turn this book text into a beat sheet. Give a one-paragraph summary and {count} beats in story order. "
     "Each beat: what happens, who is in it (names exactly as written in the text), one short verbatim "
     "quote copied from the text (or an empty string), and juicy=true if it is gossip-worthy. "
     "Use only what the text says."
@@ -36,6 +36,12 @@ _OPENER_PROMPTS = {
         "first chapters: who, where, what's wrong, and one unanswered hook. Never reveal a later twist. "
         "For each, give 3 short actions: questions the set-up makes the friend want to ask."),
 }
+
+
+def _name_in(name: str, text: str) -> bool:
+    # ponytail: regex name match, case-sensitive (proper nouns), whitespace-flexible for wrapped lines; no aliases or nicknames, add an alias list if teachers use them
+    pat = r"\s+".join(re.escape(w) for w in name.split())
+    return bool(pat) and re.search(rf"(?<!\w){pat}(?!\w)", text) is not None
 
 
 def _norm(s: str) -> str:
@@ -54,12 +60,13 @@ def _blank(sheet: dict, text: str) -> dict:
 def check_sheet(sheet: dict, text: str) -> dict | None:
     for b in sheet["beats"]:
         for name in b["who"]:
-            if not re.search(rf"\b{re.escape(name)}\b", text):
+            if not _name_in(name, text):
                 return None
     return _blank(sheet, text)
 
 
 def parts(text: str, max_words: int | None = None) -> list[str]:
+    # ponytail: paragraph-only splitting; one oversized paragraph becomes its own part and may exceed the teacher context. Split on sentences if that bites.
     max_words = max_words or C.TEACHER_WORDS
     out, cur, n = [], [], 0
     for p in (p for p in re.split(r"\n\s*\n", text) if p.strip()):
@@ -79,22 +86,26 @@ def _ask(system: str, user: str, schema: dict) -> dict:
                                model=C.TEACHER, format=schema, options=_OPTS))
 
 
-def _sheet_for(text: str) -> tuple[dict, bool]:
+def _sheet_for(text: str, count: str) -> tuple[dict, bool]:
     last = {"summary": "", "beats": []}
+    # ponytail: retries repeat the same prompt with no feedback about what failed; feed the bad names back if retries keep failing
     for _ in range(3):
         try:
-            raw = _ask(_SHEET_PROMPT, text, _SHEET)
+            raw = _ask(_SHEET_PROMPT.format(count=count), text, _SHEET)
             checked = check_sheet(raw, text)
-        except (json.JSONDecodeError, KeyError, TypeError):
+            if checked:
+                return checked, False
+            last = _blank(raw, text)
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
             continue
-        if checked:
-            return checked, False
-        last = _blank(raw, text)
     return last, True
 
 
 def beat_sheet(text: str) -> tuple[dict, bool]:
-    results = [_sheet_for(p) for p in parts(text)]
+    chunks = parts(text)
+    # ponytail: the schema allows 3-12 per call but the prompt asks 6-12 for a whole chapter, 3-8 per part when split; tune to the teacher's output
+    count = "6-12" if len(chunks) == 1 else "3-8"
+    results = [_sheet_for(p, count) for p in chunks]
     return ({"summary": " ".join(s["summary"] for s, _ in results),
              "beats": [b for s, _ in results for b in s["beats"]]},
             any(f for _, f in results))
