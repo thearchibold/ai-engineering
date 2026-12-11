@@ -7,8 +7,8 @@ import uuid
 from pathlib import Path
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import (Distance, FieldCondition, Filter, FilterSelector, MatchValue,
-                                  PointStruct, Range, VectorParams)
+from qdrant_client.models import (Distance, FieldCondition, Filter, FilterSelector, HasIdCondition, MatchValue,
+                                   PointStruct, Range, VectorParams)
 
 from engine import constants as C, beats, chapters, llm
 
@@ -20,8 +20,14 @@ def slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
+def _check_id(book_id: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", book_id):
+        raise ValueError(f"bad book id: {book_id!r}")
+    return book_id
+
+
 def prepare(path: Path, title: str, author: str, book_id: str | None = None) -> Path:
-    book_id = book_id or slug(title)
+    book_id = _check_id(book_id or slug(title))
     chs = [{"n": n, **c} for n, c in enumerate(chapters.load_chapters(path), 1)]
     flagged: list[str] = []
     for ch in chs:
@@ -58,6 +64,8 @@ def prepare(path: Path, title: str, author: str, book_id: str | None = None) -> 
 
 def _chunks(text: str) -> list[str]:
     words = text.split()
+    if not words:
+        return []
     step = CHUNK_WORDS - OVERLAP_WORDS
     return [" ".join(words[i:i + CHUNK_WORDS]) for i in range(0, max(len(words) - OVERLAP_WORDS, 1), step)]
 
@@ -69,17 +77,21 @@ def _is(book_id: str) -> FieldCondition:
 def index(book_id: str) -> int:
     book = load_book(book_id)
     items = [(ch["n"], i, c) for ch in book["chapters"] for i, c in enumerate(_chunks(ch["text"]))]
+    if not items:
+        raise ValueError(f"book {book_id!r} has no text to index")
     vecs: list[list[float]] = []
     for i in range(0, len(items), EMBED_BATCH):
         vecs += llm.embed(["search_document: " + c for _, _, c in items[i:i + EMBED_BATCH]])
     if not vector.collection_exists("books"):
         vector.create_collection("books", vectors_config=VectorParams(size=len(vecs[0]), distance=Distance.COSINE))
-    vector.delete("books", points_selector=FilterSelector(filter=Filter(must=[_is(book_id)])))
     points = [PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{book_id}|{n}|{i}")), vector=v,
                           payload={"book": book_id, "chapter": n, "text": c})
               for (n, i, c), v in zip(items, vecs)]
     for i in range(0, len(points), 256):
         vector.upsert("books", points=points[i:i + 256])
+    # ponytail: a failed run leaves old + partially-new points until rerun; stale ones go only after the upsert succeeds
+    stale = Filter(must=[_is(book_id)], must_not=[HasIdCondition(has_id=[p.id for p in points])])
+    vector.delete("books", points_selector=FilterSelector(filter=stale))
     (C.BOOKS / book_id / "indexed").write_text("")
     return len(points)
 
@@ -94,6 +106,7 @@ def search(book_id: str, query: str, before_chapter: int, limit: int = 4) -> lis
 
 
 def load_book(book_id: str) -> dict:
+    _check_id(book_id)
     # ponytail: re-reads book.json per request (~1 MB, ~10 ms); cache by mtime if it shows up in profiles
     return json.loads((C.BOOKS / book_id / "book.json").read_text())
 
