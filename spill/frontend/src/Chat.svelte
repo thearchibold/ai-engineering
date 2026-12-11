@@ -3,9 +3,9 @@
   import { get, post, streamPost } from './api.js'
   let { book, onback, onexpired } = $props()
 
-  let title = $state(book.title)
+  let title = $state('')
   let chapter = $state(1)
-  let chapters = $state(book.chapters)
+  let chapters = $state(0)
   let toc = $state([])
   let msgs = $state([]) // {role: 'assistant'|'user', show}
   let chips = $state([])
@@ -28,9 +28,19 @@
     scroll()
   }
 
-  function fail(e) {
+  async function fail(e) {
     if (e.status === 401) return onexpired()
-    error = e.status === 409 ? 'Hold on, still spilling the last bit. Try again in a sec.' : e.status === 422 ? 'Not a chapter I know.' : 'Something went wrong, try again.'
+    if (e.status === 409) {
+      // busy or end of chapter: re-read the real state so the buttons match
+      try {
+        const d = await get(`/api/books/${book.id}`)
+        const was = endOfChapter
+        apply(d)
+        error = d.end_of_chapter && !was ? "That's the end of the chapter." : d.end_of_chapter ? '' : 'Still spilling the last bit, try again in a sec.'
+      } catch (e2) { error = 'Something went wrong, try again.' }
+      return
+    }
+    error = e.status === 422 ? 'Not a chapter I know.' : 'Something went wrong, try again.'
   }
 
   get(`/api/books/${book.id}`).then(apply).catch(fail)
@@ -44,6 +54,7 @@
     msgs.push(reply)
     const mine = msgs[msgs.length - 1] // reactive proxy
     scroll()
+    let err
     try {
       await streamPost(path, body, (event, d) => {
         if (event === 'message') {
@@ -57,11 +68,11 @@
         }
       })
     } catch (e) {
-      fail(e)
-    } finally {
-      if (!mine.show) { msgs.pop(); if (said) msgs.pop(); chips = prev }
-      busy = waiting = false
+      err = e
     }
+    if (!mine.show) { msgs.pop(); if (said) msgs.pop(); chips = prev; if (said && path.endsWith('/message')) text = said }
+    busy = waiting = false
+    if (err) await fail(err)
   }
 
   const go = (friend) => stream(`/api/books/${book.id}/go`, friend ? { friend } : {}, friend)
@@ -113,7 +124,10 @@
       {/each}
       {#if endOfChapter && chapter < chapters}
         <button class="primary" disabled={busy} onclick={() => jump(chapter + 1)}>Next chapter ▸</button>
-      {:else if !endOfChapter}
+      {:else if endOfChapter}
+        <p class="whole">That's the whole book! 🫖</p>
+        <button class="primary" onclick={onback}>Back to the library</button>
+      {:else}
         <button class="primary" disabled={busy} onclick={() => go()}>Go on ▸</button>
       {/if}
     </div>
@@ -140,7 +154,8 @@
   .friend { background: var(--friend); color: #fff; border-bottom-right-radius: 6px; align-self: flex-end; }
   footer { padding: 8px 12px 12px; background: var(--card); border-top: 2px solid var(--line); }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-  .chip { background: #fde7f0; }
+  .whole { margin: 0; align-self: center; font-family: var(--font); }
+  .chip { background: #fde7f0; color: #8f1d47; border-color: #8f1d47; }  /* 7.3:1 */
   form { display: flex; gap: 8px; }
   .dots { display: inline-flex; gap: 4px; align-items: center; height: 1.2em; }
   .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); animation: bob 1s infinite ease-in-out; }
