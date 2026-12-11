@@ -19,3 +19,10 @@ def test_malformed_model_output_saves_nothing(monkeypatch):
         monkeypatch.setattr(memory.llm, "chat", lambda *a, bad=bad, **k: bad)
         assert memory.remember(r, "ana", "pp", 1, "I hate Collins") == []
     assert memory.recall(r, "ana", "pp", 9) == []
+
+def test_extraction_keeps_the_chat_num_ctx(monkeypatch):
+    r = fakeredis.FakeRedis(decode_responses=True)
+    seen = {}
+    monkeypatch.setattr(memory.llm, "chat", lambda *a, **k: seen.update(k) or "{}")
+    memory.remember(r, "ana", "pp", 1, "hi")
+    assert "num_ctx" not in seen["options"]  # a different num_ctx makes Ollama reload the runner

@@ -61,16 +61,20 @@ cd backend
 uv run python -m engine.books prepare books/pride-and-prejudice.txt \
     --title "Pride and Prejudice" --author "Jane Austen" --id pride-and-prejudice
 # read data/books/<id>/book.json: fix anything listed under "flagged", check the openers
+ssh server mkdir -p spill/backend/data/books                                       # once: rsync needs the destination
 rsync -a data/books/pride-and-prejudice server:spill/backend/data/books/       # to the server
 ssh server 'cd spill && docker compose run --rm backend python -m engine.books index pride-and-prejudice'
 ```
 
 * Prefer the plain-text file from Project Gutenberg (`.../cache/epub/1342/pg1342.txt`): it
   splits into the 61 chapters. The Gutenberg EPUB splits by page and gives 63 "chapters"
-  including the title page and the licence, which you would have to delete from `book.json`.
+  including the title page and the licence, which you would have to delete from `book.json`. After deleting
+  chapters, renumber `n` to 1..N and fix the chapter numbers in `introduced`, then index (`index` refuses
+  a book whose `n` values aren't exactly 1..N).
 * The full book is 61 chapters of teacher calls (the 6-chapter trim took 16 minutes with qwen3:8b on an M-series Mac, so budget 2-3 hours). For a quick
   try, trim the `.txt` to the Gutenberg header, the first chapters and the `*** END OF` line.
-* Re-running `prepare` overwrites `book.json` and removes its `indexed` marker: index again.
+* Re-running `prepare` overwrites `book.json` and removes its `indexed` marker: index again. After re-preparing a book and
+  rsyncing it, run `index` on the server again before friends open it (a book whose `book.json` changed since indexing is not listed).
 * Readers can request books (`POST /api/requests`); names in `ADMINS` can read them.
 
 ## Fine-tune the gossip voice (optional)
@@ -152,7 +156,8 @@ stack before inviting people; more vCPUs or Ollama on a GPU machine are the next
 # on the droplet, Docker installed, domain pointing at it
 git clone <this repo> && cd <repo>/spill
 cp .env.example .env              # uncomment HTTPS=1 (production only); set INVITE_CODE, SESSION_SECRET, ADMINS, HTTPS=1, SITE_ADDRESS=spill.example.com
-# then, from the Mac: rsync -a backend/data/books/ <droplet>:<repo>/spill/backend/data/books/
+# then, from the Mac: ssh <droplet> mkdir -p <repo>/spill/backend/data/books
+#                     rsync -a backend/data/books/ <droplet>:<repo>/spill/backend/data/books/
 docker compose up -d --build
 docker compose run --rm backend python -m engine.books index pride-and-prejudice
 ```

@@ -1,6 +1,7 @@
 """Owner's CLI: prepare a book (Mac), index it (server), and the spoiler-safe search the chat uses."""
 
 import argparse
+import hashlib
 import json
 import re
 import uuid
@@ -70,12 +71,18 @@ def _chunks(text: str) -> list[str]:
     return [" ".join(words[i:i + CHUNK_WORDS]) for i in range(0, max(len(words) - OVERLAP_WORDS, 1), step)]
 
 
+def _digest(book_id: str) -> str:
+    return hashlib.sha256((C.BOOKS / book_id / "book.json").read_bytes()).hexdigest()
+
+
 def _is(book_id: str) -> FieldCondition:
     return FieldCondition(key="book", match=MatchValue(value=book_id))
 
 
 def index(book_id: str) -> int:
     book = load_book(book_id)
+    if [c["n"] for c in book["chapters"]] != list(range(1, len(book["chapters"]) + 1)):
+        raise ValueError(f"book {book_id!r}: chapter numbers must be exactly 1..N in order; renumber n (and 'introduced') after deleting chapters")
     items = [(ch["n"], i, c) for ch in book["chapters"] for i, c in enumerate(_chunks(ch["text"]))]
     if not items:
         raise ValueError(f"book {book_id!r} has no text to index")
@@ -92,7 +99,7 @@ def index(book_id: str) -> int:
     # ponytail: a failed run leaves old + partially-new points until rerun; stale ones go only after the upsert succeeds
     stale = Filter(must=[_is(book_id)], must_not=[HasIdCondition(has_id=[p.id for p in points])])
     vector.delete("books", points_selector=FilterSelector(filter=stale))
-    (C.BOOKS / book_id / "indexed").write_text("")
+    (C.BOOKS / book_id / "indexed").write_text(_digest(book_id))
     return len(points)
 
 
@@ -114,6 +121,8 @@ def load_book(book_id: str) -> dict:
 def list_books() -> list[dict]:
     out = []
     for marker in sorted(C.BOOKS.glob("*/indexed")):
+        if marker.read_text() != _digest(marker.parent.name):
+            continue  # book.json changed since indexing (re-prepared and rsynced): index again
         b = load_book(marker.parent.name)
         out.append({"id": b["id"], "title": b["title"], "author": b["author"], "chapters": len(b["chapters"])})
     return out

@@ -72,3 +72,17 @@ def test_bad_ids_and_empty_book(lib, tmp_path):
     with pytest.raises(ValueError):
         books.index("bk")
     assert books._chunks("") == []
+
+def test_index_refuses_misnumbered_chapters(lib):
+    _write(lib, (2, 3))                                  # chapter 1 deleted, n not renumbered
+    with pytest.raises(ValueError, match="1..N"):
+        books.index("bk")
+
+def test_changed_book_json_is_not_listed_until_reindexed(lib):
+    _write(lib, (1, 2))
+    books.index("bk")
+    assert [b["id"] for b in books.list_books()] == ["bk"]
+    _write(lib, (1, 2, 3))
+    assert books.list_books() == []
+    books.index("bk")
+    assert [b["id"] for b in books.list_books()] == ["bk"]

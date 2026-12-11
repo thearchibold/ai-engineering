@@ -65,6 +65,7 @@
           endOfChapter = d.end_of_chapter
         } else if (event === 'error') {
           error = d.error
+          mine.show = '' // nothing was saved for this reply, so don't keep the partial
         }
       })
     } catch (e) {
@@ -81,7 +82,8 @@
     const t = text.trim()
     if (!t) return
     text = ''
-    stream(`/api/books/${book.id}/message`, { text: t }, t)
+    if (chips.length) go(t) // answering an opener starts the first burst
+    else stream(`/api/books/${book.id}/message`, { text: t }, t)
   }
 
   async function jump(n) {
@@ -120,7 +122,7 @@
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     <div class="chips">
       {#each chips as c}
-        <button class="chip" disabled={busy} onclick={() => go(c)}>{c}</button>
+        <button class="chip" disabled={busy} onclick={() => go(c === 'Go on ▸' ? undefined : c)}>{c}</button>
       {/each}
       {#if endOfChapter && chapter < chapters}
         <button class="primary" disabled={busy} onclick={() => jump(chapter + 1)}>Next chapter ▸</button>

@@ -28,7 +28,7 @@ def _saved(r, user: str, book_id: str) -> list[dict]:
 def remember(r, user: str, book_id: str, chapter: int, message: str) -> list[dict]:
     """Save the opinion in one message, if there is a grounded, new one; return what was saved."""
     raw = llm.chat([{"role": "system", "content": EXTRACT}, {"role": "user", "content": message}],
-                   model=C.MODEL, format=SCHEMA, options={"temperature": 0, "num_ctx": 2048})
+                   model=C.MODEL, format=SCHEMA, options={"temperature": 0})
     try:
         got = json.loads(raw)
         character, feeling = got["character"].strip(), got["feeling"].strip()

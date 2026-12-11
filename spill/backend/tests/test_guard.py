@@ -64,3 +64,6 @@ async def test_guarded_early_stop_closes_stream():
     assert await g.__anext__() == "One."
     await g.aclose()
     assert log == ["closed 1"]
+
+def test_leaks_catches_all_caps():
+    assert leaks("WICKHAM is coming!", CHARS, ["Elizabeth Bennet"]) == ["Wickham"]

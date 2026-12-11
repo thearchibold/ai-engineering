@@ -133,6 +133,15 @@ async def test_resume_after_break_recaps(r, fake_stream):
     assert "recap in one line" in fake_stream.calls[-1][-1]["content"]
 
 
+async def test_no_resume_opener_at_end_of_chapter(r, fake_stream):
+    g.jump(r, "ana", "bk", 3)
+    fake_stream.replies = ["One. Two."]
+    [s async for s in g.go(r, "ana", "bk")]
+    assert g.state(r, "ana", "bk")["end_of_chapter"]
+    s = g.open_chat(r, "ana", "bk", now=time.time() + 31 * 60)
+    assert not s["history"][-1]["show"].startswith("Okay, where were we")
+
+
 def test_clamped_after_book_shrinks(r):
     r.hset("progress:ana:bk", mapping={"chapter": 9, "beat": 40, "recap": 0})
     s = g.state(r, "ana", "bk")

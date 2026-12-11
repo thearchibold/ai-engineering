@@ -19,6 +19,10 @@ from engine import constants as C
 log = logging.getLogger("spill")
 if not C.SESSION_SECRET:
     log.warning("!!! SESSION_SECRET is not set: using a random secret, sessions die on restart. Not for production !!!")
+if C.SESSION_SECRET == "change-me":
+    log.warning("!!! SESSION_SECRET is the placeholder 'change-me'. Not for production !!!")
+if C.INVITE_CODE == "change-me":
+    log.warning("!!! INVITE_CODE is the placeholder 'change-me'. Not for production !!!")
 if not C.INVITE_CODE:
     log.warning("!!! INVITE_CODE is not set: the code is 'dev'. Not for production !!!")
     C.INVITE_CODE = "dev"

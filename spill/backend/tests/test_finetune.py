@@ -30,6 +30,9 @@ def test_names():
     go = lambda reply: {"turns": [{"action": "go", "friend": "", "partner": reply}]}
     assert to_messages(BOOK, 1, go("Ann meets Bob and Mr. Gandalf!")) is None
 
+def test_names_catches_all_caps_known_characters():
+    assert names("Ugh, WICKHAM and NASA", ["George Wickham"]) == ["Wickham"]
+
 def test_only_what_is_in_the_messages_counts_as_known():
     book = {"title": "T", "author": "A", "introduced": {"Ann": 1, "Kit": 1},
             "chapters": [{"n": 1, "title": "One", "summary": "s", "openers": [],

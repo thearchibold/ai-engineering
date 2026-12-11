@@ -140,7 +140,7 @@ def open_chat(r, user: str, book_id: str, now: float | None = None) -> dict:
         if ops:  # a flagged book can have none
             o = random.choice(ops)
             opener = {"content": o["text"], "actions": o["actions"]}
-    elif (st["beat"] > 0 and history and history[-1]["kind"] != "opener"
+    elif (st["beat"] > 0 and not st["end_of_chapter"] and history and history[-1]["kind"] != "opener"
           and now - history[-1]["t"] > C.RESUME_AFTER):
         opener = dict(RESUME)
         r.hset(_k("progress", user, book_id), "recap", 1)

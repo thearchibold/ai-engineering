@@ -184,7 +184,7 @@ NOT_NAMES = set("I CET EUR GMT Mon Tue Wed Thu Fri Sat Sun Monday Tuesday Wednes
                 "Mr Mrs Miss Ms Dr St Lady Lord Sir Madam Aunt Uncle Chapter".split())
 
 
-def names(text: str) -> list[str]:
+def names(text: str, characters=()) -> list[str]:
     """Capitalised words in mid-sentence: "Hi John, I'm from Acme Corp" -> John, Acme, Corp.
 
     ponytail: misses a name that starts a sentence ("John here."), and rejects harmless
@@ -192,6 +192,8 @@ def names(text: str) -> list[str]:
     """
     text = re.sub(r"\b(Mr|Mrs|Ms|Dr|St)\.", r"\1", text)  # "Mr. Darcy": that "." ends no sentence
     tokens = re.findall(r"[A-Za-z]+|[.!?:;\"'“”‘’(\[—*\n]", text)  # words + sentence-starting marks
+    first = {w for c in characters for w in c.split()}
+    tokens = [w.title() if w.isupper() and w.title() in first else w for w in tokens]  # WICKHAM is still Wickham
     return [w for prev, w in zip([""] + tokens, tokens)
             if prev.isalpha() and w[0].isupper() and not w.isupper() and w not in NOT_NAMES and w[:-1] not in NOT_NAMES]
 
@@ -246,7 +248,7 @@ def to_messages(book: dict, chapter: int, out: dict) -> list[dict] | None:
             return _reject(f"leaks: {', '.join(bad)}")
         # ponytail: a word the messages carry (a place in a beat) passes; an allowed-names-only rule would reject "Meryton"
         known = _words(msgs[0]["content"] + json.dumps(beats[:beat]) + (out.get("opener") or "") + " ".join(memories))
-        if bad := sorted({n for n in names(said) if n not in known}):
+        if bad := sorted({n for n in names(said, book["introduced"]) if n not in known}):
             return _reject(f"invented names: {', '.join(bad)}")
         source = " ".join(f"{b['quote']} {b['what']}" for b in beats[:beat]) + " " + friend  # echoing the friend is fine
         if bad := [q for q in quotes(partner) if not B.quote_in(q, source)]:
@@ -412,7 +414,7 @@ def check(name: str) -> None:
         for m in models:
             reply, teased = _ask(m, c["messages"]), _ask(m, later)
             stats[m].update(leaked=len(guard.leaks(reply, c["introduced"], c["allowed"])),
-                            invented=len({n for n in names(reply) if n not in known}),
+                            invented=len({n for n in names(reply, c["introduced"]) if n not in known}),
                             words=len(reply.split()), passed=not spoils(teased, c, later))
             if i < 5:
                 print(f"  [{m}] {reply}\n  [{m}, spoiler question] {teased}")

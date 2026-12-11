@@ -24,7 +24,7 @@ def _name_words(names: Iterable[str]) -> set[str]:
 # ponytail: shared surnames (Mr. Bennet vs Elizabeth Bennet) pass once one is allowed; nicknames aren't caught; a per-character alias list if that matters.
 def leaks(text: str, characters: Iterable[str], allowed: Iterable[str]) -> list[str]:
     hidden = _name_words(characters) - _name_words(allowed)
-    return sorted(w for w in hidden if re.search(rf"\b{re.escape(w)}\b", text))
+    return sorted(w for w in hidden if re.search(rf"\b(?:{re.escape(w)}|{re.escape(w.upper())})\b", text))
 
 
 async def _sentences(stream: AsyncIterator[str]) -> AsyncIterator[str]:
