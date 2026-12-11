@@ -13,7 +13,6 @@ def _body(messages, model, stream, options):
         "messages": messages,
         "stream": stream,
         "think": False,
-        "keep_alive": "30m",
         "options": {"num_ctx": 8192, "temperature": C.TEMPERATURE, **(options or {})},
     }
 

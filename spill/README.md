@@ -61,7 +61,7 @@ cd backend
 uv run python -m engine.books prepare books/pride-and-prejudice.txt \
     --title "Pride and Prejudice" --author "Jane Austen" --id pride-and-prejudice
 # read data/books/<id>/book.json: fix anything listed under "flagged", check the openers
-scp -r data/books/pride-and-prejudice server:spill/backend/data/books/        # to the server
+rsync -a data/books/pride-and-prejudice server:spill/backend/data/books/       # to the server
 ssh server 'cd spill && docker compose run --rm backend python -m engine.books index pride-and-prejudice'
 ```
 
@@ -100,8 +100,8 @@ stack before inviting people; more vCPUs or Ollama on a GPU machine are the next
 ```sh
 # on the droplet, Docker installed, domain pointing at it
 git clone <this repo> && cd <repo>/spill
-cp .env.example .env              # INVITE_CODE, SESSION_SECRET, ADMINS, HTTPS=1, SITE_ADDRESS=spill.example.com
-scp -r <mac>:.../backend/data/books backend/data/books      # prepared on the Mac, see above
+cp .env.example .env              # uncomment HTTPS=1 (production only); set INVITE_CODE, SESSION_SECRET, ADMINS, HTTPS=1, SITE_ADDRESS=spill.example.com
+# then, from the Mac: rsync -a backend/data/books/ <droplet>:<repo>/spill/backend/data/books/
 docker compose up -d --build
 docker compose run --rm backend python -m engine.books index pride-and-prejudice
 ```

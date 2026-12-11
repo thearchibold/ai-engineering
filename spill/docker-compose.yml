@@ -57,7 +57,7 @@ services:
       retries: 20
 
   # One-off: pulls the embedding model, then imports the fine-tuned model if
-  # ./models/spill/Modelfile exists (set MODEL=spill) or pulls $MODEL. Safe to repeat.
+  # ./models/spill/Modelfile exists (creates the model "spill": set MODEL=spill) or pulls $MODEL. Safe to repeat.
   ollama-init:
     image: ollama/ollama:0.40.21
     environment:
@@ -70,7 +70,7 @@ services:
       - -c
       - |
         ollama pull nomic-embed-text
-        if [ -f /model/Modelfile ]; then ollama create "$$MODEL" -f /model/Modelfile; else ollama pull "$$MODEL"; fi
+        if [ -f /model/Modelfile ]; then ollama create spill -f /model/Modelfile; else ollama pull "$$MODEL"; fi
     depends_on:
       ollama: {condition: service_healthy}
 
