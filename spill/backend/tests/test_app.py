@@ -123,3 +123,28 @@ def test_requests_admin_only(client):
     assert client.get("/api/requests").status_code == 403
     joined(client, "owner")
     assert client.get("/api/requests").json()[0]["title"] == "Emma"
+
+
+def test_stream_unexpected_error_is_generic_and_unlocks(client, fake_go, app_store):
+    import httpx
+    joined(client, "Ana")
+
+    async def boom():
+        yield "A."
+        raise httpx.ConnectError("secret ollama detail")
+    fake_go.stream = boom
+    body = client.post("/api/books/bk/go", json={}).text
+    assert "event: error" in body and "secret" not in body
+    assert not app_store.exists("lock:ana:bk")
+
+
+def test_note_cap(client):
+    joined(client, "Ana")
+    assert client.post("/api/requests", json={"title": "E", "note": "x" * 501}).status_code == 422
+
+
+def test_unicode_normalized(client, app_store):
+    joined(client, "Zoë")
+    app_store.hset("progress:zoë:bk", mapping={"chapter": 3, "beat": 0, "recap": 0})
+    joined(client, "Zoë")
+    assert client.get("/api/books").json()[0]["chapter"] == 3

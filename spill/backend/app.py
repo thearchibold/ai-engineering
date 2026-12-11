@@ -1,5 +1,6 @@
 """The HTTP layer: invite-code + name sessions, the library, chat streamed as Server-Sent Events."""
 
+import contextlib
 import json
 import logging
 import secrets
@@ -16,9 +17,11 @@ from engine import books, gossip
 from engine import constants as C
 
 log = logging.getLogger("spill")
-if not C.SESSION_SECRET or not C.INVITE_CODE:
-    log.warning("!!! SESSION_SECRET or INVITE_CODE is not set: using a random secret and the code 'dev'. Not for production !!!")
-    C.INVITE_CODE = C.INVITE_CODE or "dev"
+if not C.SESSION_SECRET:
+    log.warning("!!! SESSION_SECRET is not set: using a random secret, sessions die on restart. Not for production !!!")
+if not C.INVITE_CODE:
+    log.warning("!!! INVITE_CODE is not set: the code is 'dev'. Not for production !!!")
+    C.INVITE_CODE = "dev"
 SECRET = C.SESSION_SECRET or secrets.token_hex(32)
 
 store = redis.Redis.from_url(C.REDIS_URL, decode_responses=True)  # tests replace it
@@ -28,7 +31,7 @@ app.add_middleware(SessionMiddleware, secret_key=SECRET, same_site="lax", https_
 
 
 def user_id(name: str) -> str:
-    return " ".join(name.split()).casefold()
+    return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
 
 
 class Join(BaseModel):
@@ -50,7 +53,7 @@ class Chapter(BaseModel):
 
 class BookRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    note: str = Field("", max_length=1000)
+    note: str = Field("", max_length=500)
 
 
 def session(request: Request) -> dict:
@@ -116,11 +119,13 @@ def stream(user: str, bid: str, sentences):
     """SSE body around an engine generator; holds the lock taken by the caller until it ends."""
     async def body():
         try:
-            async for s in sentences:
-                yield sse(None, {"text": s})
+            async with contextlib.aclosing(sentences) as sents:
+                async for s in sents:
+                    yield sse(None, {"text": s})
             yield sse("done", gossip.state(store, user, bid))
-        except RuntimeError as e:  # model failure or the guard dropped everything: nothing was saved
-            yield sse("error", {"error": str(e)})
+        except Exception:  # model/embed/Qdrant failure or the guard dropped everything: nothing was saved
+            log.exception("stream failed")
+            yield sse("error", {"error": "Something went wrong, try again."})
         finally:
             gossip.unlock(store, user, bid)
     return StreamingResponse(body(), media_type="text/event-stream",
